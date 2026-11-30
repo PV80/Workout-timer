@@ -4,10 +4,11 @@ import { useTrackerStore } from '../store/trackerStore';
 import { parseBodyweightImage, parseTrackerImage } from './claudeClient';
 import { localDate, weekKey } from './week';
 import { TrackerEntry, TrackerPhoto, WorkoutSession } from '../types';
-import { copyToTrackerAlbum, discardPrivatePhoto, readTrackerPhoto, writeTrackerPhoto } from './trackerPhotos';
+import { copyScannedTrackerPhoto, copyToTrackerAlbum, discardPrivatePhoto, readTrackerPhoto, scanTrackerPage, writeTrackerPhoto } from './trackerPhotos';
 
 export type CaptureResult =
   | { status: 'saved'; entry: TrackerEntry; notices: string[] }
+  | { status: 'scan-unavailable' }
   | { status: 'cancelled' }
   | { status: 'no-permission' }
   | { status: 'error'; message: string };
@@ -21,6 +22,7 @@ export type BodyweightCaptureResult =
   | { status: 'error'; message: string };
 
 export type CaptureSource = 'camera' | 'library';
+export type TrackerCaptureSource = CaptureSource | 'scan';
 
 /** Open the camera or photo library and return a base64 JPEG, or a failure status. */
 async function grabImage(
@@ -50,6 +52,16 @@ async function grabImage(
 }
 
 type Session = Pick<WorkoutSession, 'id' | 'date' | 'day'>;
+
+async function acquirePage(source: TrackerCaptureSource) {
+  if (source !== 'scan') return grabImage(source, 0.85);
+  try {
+    const uri = await scanTrackerPage();
+    return uri ? { ok: true, uri } as const : { ok: false, status: 'cancelled' } as const;
+  } catch {
+    return { ok: false, status: 'scan-unavailable' } as const;
+  }
+}
 
 export function sessionFields(session: Session) {
   const date = new Date(session.date);
@@ -99,10 +111,10 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'Pl
 
 /** Save the photo and its session link before either the gallery write or network read. */
 export async function runTrackerCapture(
-  source: CaptureSource = 'camera', session?: Session, column?: number,
+  source: TrackerCaptureSource = 'camera', session?: Session, column?: number,
 ): Promise<CaptureResult> {
   try {
-    const image = await grabImage(source, 0.85);
+    const image = await acquirePage(source);
     if (!image.ok) return { status: image.status };
 
     const store = useTrackerStore.getState();
@@ -119,7 +131,8 @@ export async function runTrackerCapture(
       ...(session ? sessionFields(session) : { workoutDate, weekKey: weekKey(now) }), photo,
     };
     try {
-      await writeTrackerPhoto(photo.id, image.base64);
+      if ('uri' in image) await copyScannedTrackerPhoto(photo.id, image.uri);
+      else await writeTrackerPhoto(photo.id, image.base64);
       if (previous) {
         // A retake changes the image while preserving any corrections already on the page.
         await store.updateEntry(previous.id, current => {
@@ -142,7 +155,7 @@ export async function runTrackerCapture(
     }
     if (photo.needsReading) {
       try {
-        await readPageEntries(entry, column, image.base64);
+        await readPageEntries(entry, column, 'base64' in image ? image.base64 : undefined);
       } catch (error) {
         notices.push(message(error));
       }

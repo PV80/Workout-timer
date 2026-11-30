@@ -125,6 +125,16 @@ function pageCapture() {
     Crypto: { randomUUID: () => '4d1f9900-abba-4444-8000-' + String(++id).padStart(12, '0') },
     ImagePicker: { requestCameraPermissionsAsync: async () => ({ granted: config.cameraAllowed }),
       launchCameraAsync: pick('camera'), launchImageLibraryAsync: pick('library') },
+    scanTrackerPage: async () => {
+      calls.push('scan');
+      if (config.scannerFails) throw Error('service unavailable');
+      return config.cancel ? null : 'content://reviewed/page';
+    },
+    copyScannedTrackerPhoto: async (id, uri) => {
+      assert.equal(uri, 'content://reviewed/page');
+      files.set(id, 'corrected JPEG');
+      if (config.badScan) throw Error('incomplete JPEG');
+    },
     writeTrackerPhoto: async (id, jpeg) => files.set(id, jpeg), readTrackerPhoto: async id => files.get(id),
     discardPrivatePhoto: async id => files.delete(id),
     copyToTrackerAlbum: async photo => {
@@ -221,4 +231,59 @@ test('a restored photo link accepts a dated ID, rejects paths and impossible dat
 test('Excel receives UTF-8 CSV with a single BOM so printed week headings and multiplication signs survive', async () => {
   const r = exporter(); await r.exportWeekFiles([{ ...entry('Legs — 4×8'), day: 'TUESDAY — Legs' }], [], week);
   assert.ok(r.writes[0].data.startsWith('\uFEFFcaptured,')); assert.match(r.writes[0].data, /TUESDAY — Legs/);
+});
+
+test('an approved scan sends the same corrected JPEG to History, the album and handwriting recognition', async () => {
+  const r = pageCapture();
+  await r.state().setApiKey('test-key');
+  const result = await r.runTrackerCapture('scan', workout, 2);
+  assert.equal(result.status, 'saved');
+  assert.deepEqual(r.calls, ['scan']);
+  const page = r.state().entries[0];
+  assert.equal(page.sessionId, workout.id);
+  assert.equal(page.workoutDate, '2026-09-22');
+  assert.equal(page.weekKey, '2026-W39');
+  assert.equal(r.files.get(page.photo.id), 'corrected JPEG');
+  assert.equal(r.album.get(page.photo.id), 'corrected JPEG');
+  assert.equal(r.reads[0].jpeg, 'corrected JPEG');
+  assert.equal(r.reads[0].selection.column, 2);
+  assert.equal(page.photo.needsReading, false);
+});
+
+test('cancelling the scanner or losing its provider leaves the old page and timings available for a manual retry', async () => {
+  const r = pageCapture();
+  const original = (await r.runTrackerCapture('library', workout)).entry;
+  r.config.cancel = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'cancelled');
+  r.config.cancel = false; r.config.scannerFails = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'scan-unavailable');
+  assert.deepEqual(r.calls, ['library', 'scan', 'scan']);
+  assert.deepEqual(r.state().entries, [original]);
+  assert.equal(r.album.size, 1);
+  assert.equal((await r.runTrackerCapture('camera', workout)).status, 'saved');
+});
+
+test('an unreadable scan cleans up the partial copy and keeps any earlier tracker photo', async () => {
+  const r = pageCapture();
+  const first = (await r.runTrackerCapture('scan', workout)).entry;
+  r.config.badScan = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'error');
+  assert.deepEqual(r.state().entries, [first]); assert.equal(r.album.size, 1);
+  assert.equal(r.files.size, 1); assert.ok(r.files.has(first.photo.id));
+});
+
+test('the scanner copies its temporary URI before checking the stored JPEG header', async () => {
+  const id = '4d1f9900-abba-4444-8000-000000000123', tmp = 'content://scan/page', ops = [];
+  let header = '/9j/';
+  const FileSystem = {
+    documentDirectory: 'file:///app/files/', EncodingType: { Base64: 'base64' },
+    makeDirectoryAsync: async () => {}, copyAsync: async args => { ops.push(args); },
+    readAsStringAsync: async (uri, opts) => { ops.push({ uri, ...opts }); return header; },
+  };
+  const { copyScannedTrackerPhoto } = load('src/utils/trackerPhotos.ts', { FileSystem }, 'copyScannedTrackerPhoto');
+  await copyScannedTrackerPhoto(id, tmp);
+  const uri = FileSystem.documentDirectory + 'tracker-pages/' + id + '.jpg';
+  assert.deepEqual(ops, [{ from: tmp, to: uri }, { uri, encoding: 'base64', position: 0, length: 3 }]);
+  header = 'bad';
+  await assert.rejects(copyScannedTrackerPhoto(id, tmp), /JPEG/);
 });

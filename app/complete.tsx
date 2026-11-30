@@ -1,3 +1,5 @@
+import type { TrackerCaptureSource } from '../src/utils/trackerCapture';
+import { TrackerSourcePicker } from '../src/components/TrackerSourcePicker';
 import { ActionGlyph } from '../src/components/ActionGlyph';
 import { ArtworkHero } from '../src/components/ArtworkHero';
 import { theme } from '../src/theme';
@@ -24,6 +26,7 @@ export default function CompleteScreen() {
   const latest = sessions[0] ?? null;
   const addBodyweight = useTrackerStore((s) => s.addBodyweight);
   const lastExportWeekKey = useTrackerStore((s) => s.lastExportWeekKey);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [weighing, setWeighing] = useState(false);
   const [weightDraft, setWeightDraft] = useState('');
@@ -56,21 +59,19 @@ export default function CompleteScreen() {
     }
   }
 
-  function capturePage() {
-    promptCaptureSource(async (source) => {
-      setCapturing(true);
-      try {
-        const result = await runTrackerCapture(source, latest ?? undefined);
-        const saved = handleCaptureResult(result);
-        if (saved) {
-          // Friday: land in review mode — check/amend the week's entries,
-          // then the export runs from there (with the weigh-in prompt).
-          router.replace(isFriday ? '/tracker?review=week' : '/tracker');
-        }
-      } finally {
-        setCapturing(false);
+  async function capturePage(source: TrackerCaptureSource) {
+    setCapturing(true);
+    try {
+      const result = await runTrackerCapture(source, latest ?? undefined);
+      const saved = handleCaptureResult(result, capturePage);
+      if (saved) {
+        // Friday: land in review mode — check/amend the week's entries,
+        // then the export runs from there (with the weigh-in prompt).
+        router.replace(isFriday ? '/tracker?review=week' : '/tracker');
       }
-    });
+    } finally {
+      setCapturing(false);
+    }
   }
 
   async function saveWeight() {
@@ -247,7 +248,7 @@ export default function CompleteScreen() {
       <View style={styles.ctaContainer}>
         <MotionPressable
           style={[styles.doneBtn, capturing && styles.btnBusy]}
-          onPress={capturePage}
+          onPress={() => setSourcesOpen(true)}
           disabled={capturing}
           activeOpacity={0.85}
           accessibilityRole="button"
@@ -274,6 +275,7 @@ export default function CompleteScreen() {
           <Text style={styles.secondaryText}>Skip — back to home</Text>
         </MotionPressable>
       </View>
+      <TrackerSourcePicker visible={sourcesOpen} onClose={() => setSourcesOpen(false)} onChoose={capturePage} />
     </SafeAreaView>
   );
 }

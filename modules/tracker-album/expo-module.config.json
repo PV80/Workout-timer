@@ -1,4 +1,4 @@
 {
   "platforms": ["android"],
-  "android": { "modules": ["expo.modules.tracker.TrackerAlbumModule"] }
+  "android": { "modules": ["expo.modules.tracker.TrackerAlbumModule", "expo.modules.tracker.TrackerDocumentScannerModule"] }
 }

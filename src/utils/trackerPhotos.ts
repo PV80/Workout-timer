@@ -21,6 +21,21 @@ export async function writeTrackerPhoto(id: string, jpeg: string) {
   await FileSystem.writeAsStringAsync(trackerPhotoUri(id), jpeg, { encoding: FileSystem.EncodingType.Base64 });
 }
 
+export function scanTrackerPage(): Promise<string | null> {
+  return requireNativeModule<{ scanAsync(): Promise<string | null> }>('TrackerDocumentScanner').scanAsync();
+}
+
+/** Keep the exact reviewed JPEG. The scanner's temporary URI is never saved in the tracker store. */
+export async function copyScannedTrackerPhoto(id: string, source: string) {
+  const uri = trackerPhotoUri(id);
+  await FileSystem.makeDirectoryAsync(folder(), { intermediates: true });
+  await FileSystem.copyAsync({ from: source, to: uri });
+  const signature = await FileSystem.readAsStringAsync(uri, {
+    encoding: FileSystem.EncodingType.Base64, position: 0, length: 3,
+  });
+  if (signature !== '/9j/') throw new Error('The scanner did not produce a readable JPEG. Try scanning the page again.');
+}
+
 export async function readTrackerPhoto(id: string) {
   const uri = trackerPhotoUri(id);
   if (!(await FileSystem.getInfoAsync(uri)).exists) throw new Error('Choose the photo from your phone album to attach it again.');

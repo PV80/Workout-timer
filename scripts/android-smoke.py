@@ -245,7 +245,15 @@ def check_history_photo():
     tap('Log tracker page', scroll=True)
     tap('Cancel')
     tap('Log tracker page')
+    # Exercise the real unavailable-provider path on this disposable emulator.
+    adb('shell', 'pm', 'disable-user', '--user', '0', 'com.google.android.gms')
+    try:
+        tap('Scan page')
+        assert device(text='Document scanner unavailable').wait(timeout=70), 'Missing scanner did not offer a photo fallback'
+    finally:
+        adb('shell', 'pm', 'enable', 'com.google.android.gms')
     tap('Choose from library')
+    print('Scanner fallback returned to gallery capture for the selected workout.', flush=True)
     pick_tracker_fixture()
     assert device(text='Tracker photo attached').wait(timeout=20), 'Capture did not finish offline'
     tap('OK')

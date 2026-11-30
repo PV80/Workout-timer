@@ -1,3 +1,5 @@
+import type { TrackerCaptureSource } from '../src/utils/trackerCapture';
+import { TrackerSourcePicker } from '../src/components/TrackerSourcePicker';
 import { useHistoryStore } from '../src/store/historyStore';
 import { weekKey } from '../src/utils/week';
 import { ActionGlyph } from '../src/components/ActionGlyph';
@@ -176,6 +178,7 @@ export default function TrackerScreen() {
   const deleteBodyweight = useTrackerStore((s) => s.deleteBodyweight);
   const clearWeeksBefore = useTrackerStore((s) => s.clearWeeksBefore);
 
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [busy, setBusy] = useState<null | 'capturing' | 'weighing' | 'exporting'>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -275,18 +278,16 @@ export default function TrackerScreen() {
     }
   }
 
-  function handleCapture() {
-    promptCaptureSource(async (source) => {
-      setBusy('capturing');
-      try {
-        const result = await runTrackerCapture(source);
-        if (handleCaptureResult(result) && result.status === 'saved') {
-          setExpandedId(result.entry.id);
-        }
-      } finally {
-        setBusy(null);
+  async function handleCapture(source: TrackerCaptureSource) {
+    setBusy('capturing');
+    try {
+      const result = await runTrackerCapture(source);
+      if (handleCaptureResult(result, handleCapture) && result.status === 'saved') {
+        setExpandedId(result.entry.id);
       }
-    });
+    } finally {
+      setBusy(null);
+    }
   }
 
   function handleWeighPhoto() {
@@ -534,7 +535,7 @@ export default function TrackerScreen() {
           <>
             <TouchableOpacity
               style={styles.captureAnotherBtn}
-              onPress={handleCapture}
+              onPress={() => setSourcesOpen(true)}
               disabled={busy != null}
               activeOpacity={0.7}
               accessibilityRole="button"
@@ -576,7 +577,7 @@ export default function TrackerScreen() {
         ) : (
           <TouchableOpacity
             style={[styles.captureBtn, busy != null && styles.captureBtnBusy]}
-            onPress={handleCapture}
+            onPress={() => setSourcesOpen(true)}
             disabled={busy != null}
             activeOpacity={0.85}
             accessibilityRole="button"
@@ -596,6 +597,7 @@ export default function TrackerScreen() {
           </TouchableOpacity>
         )}
       </View>
+      <TrackerSourcePicker visible={sourcesOpen} onClose={() => setSourcesOpen(false)} onChoose={handleCapture} />
     </SafeAreaView>
   );
 }

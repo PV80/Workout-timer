@@ -45,11 +45,17 @@ export function handleBodyweightResult(r: BodyweightCaptureResult): boolean {
   }
 }
 
-export function handleCaptureResult(result: CaptureResult): boolean {
+export function handleCaptureResult(result: CaptureResult, retryWithPhoto: (source: CaptureSource) => void): boolean {
   switch (result.status) {
     case 'saved':
       if (result.notices.length) Alert.alert('Tracker photo attached', result.notices.join('\n\n'));
       return true;
+    case 'scan-unavailable':
+      promptCaptureSource(retryWithPhoto, {
+        title: 'Document scanner unavailable',
+        message: 'Scan page uses Google Play services and may need an internet connection for first use. You can take or choose a photo now.',
+      });
+      return false;
     case 'no-permission':
       Alert.alert('Camera permission', 'Allow camera access or choose a photo from your gallery.');
       return false;

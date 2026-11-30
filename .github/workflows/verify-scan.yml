@@ -1,0 +1,72 @@
+name: Verify tracker document scanner on Google Play
+on:
+  push:
+    branches: ['verify/tracker-document-scan']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check source of the candidate APK
+        run: git diff --exit-code 4d5c03f7edddaec479a9629f22225d7fd092115c HEAD -- . ':(exclude).github/workflows/verify-scan.yml' ':(exclude)scripts/android-scan-live.py'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Wait for the signed update
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const params = { owner: context.repo.owner, repo: context.repo.repo, run_id: 46348354876 };
+            for (let i=0; i<40; i++) {
+              const result = await github.rest.actions.listWorkflowRunArtifacts(params);
+              if (result.data.artifacts.some(a=>a.name==='workout-timer-update-existing-debug' && !a.expired)) return;
+              const run = await github.rest.actions.getWorkflowRun(params);
+              if (run.data.status === 'completed') throw new Error('Build finished without an APK');
+              await new Promise(r=>setTimeout(r,30000));
+            }
+            throw new Error('APK build timed out');
+      - uses: actions/download-artifact@v4
+        with:
+          name: workout-timer-update-existing-debug
+          path: apk
+          run-id: 46348354876
+          github-token: ${{ github.token }}
+      - name: Prepare Play-enabled emulator
+        run: |
+          python3 -m pip install Pillow numpy uiautomator2==3.7.0
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Scan a skewed test page and check the saved JPEG
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 3072M
+          heap-size: 512M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: python3 scripts/android-scan-live.py apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scanner-test-evidence
+          path: scan-evidence
+      - name: Prepare the exact validated scanner update
+        run: |
+          cp apk/app-release.apk WorkoutTimer-1.3.0-scanner.apk
+          sha256sum WorkoutTimer-1.3.0-scanner.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WorkoutTimer-1.3.0-scanner
+          path: WorkoutTimer-1.3.0-scanner.apk
+          if-no-files-found: error

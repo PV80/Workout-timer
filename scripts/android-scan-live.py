@@ -95,6 +95,17 @@ def shot(label):
     (OUT / (label+'.xml')).write_text(d.dump_hierarchy(compressed=False))
 
 
+def make_camera_fixture(path):
+    # The Android back sensor center-crops the host image for its portrait preview.
+    # Leave desk around all four corners so the entire sheet can enter the viewfinder.
+    source = OUT / 'fixture-page.jpg'
+    make_fixture(source)
+    with Image.open(source) as page:
+        desk = Image.new('RGB', (2048, 2048), (41, 59, 66))
+        desk.paste(page, ((desk.width - page.width)//2, (desk.height - page.height)//2))
+        desk.save(path)
+
+
 def photograph_with_scanner():
     for attempt in range(3):
         tap('^Scan tracker page$')
@@ -114,7 +125,8 @@ def photograph_with_scanner():
                 if viewfinder_at is None:
                     shot('live-camera-viewfinder')
                     viewfinder_at = time.monotonic()
-                if time.monotonic() - viewfinder_at > 7:
+                if time.monotonic() - viewfinder_at > 18:
+                    shot('camera-before-shutter')
                     click(shutter)
                     tap_review = d(resourceIdMatches=r'.*:id/scan_done_button')
                     if tap_review.wait(timeout=12):

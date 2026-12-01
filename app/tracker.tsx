@@ -348,7 +348,8 @@ export default function TrackerScreen() {
       <PageHeader title="Tracker" subtitle="Your training week, in one place." />
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 140 }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
       >
         <ArtworkHero kind="tracker" label="TRAINING JOURNAL" title="Make it count." subtitle="Capture your reps. Keep your progress." compact inset={false} />
@@ -715,7 +716,7 @@ const styles = StyleSheet.create({
   },
   exportText: { fontSize: 15, fontWeight: '600', color: theme.muted },
 
-  ctaContainer: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, paddingBottom: 32, gap: 10 },
+  ctaContainer: { padding: 16, paddingBottom: 32, gap: 10 },
   captureAnotherBtn: {
     height: 44, borderRadius: 18, borderWidth: 1.5, borderColor: theme.border,
     alignItems: 'center', justifyContent: 'center', backgroundColor: theme.background,

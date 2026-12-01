@@ -33,6 +33,7 @@ import com.canhub.cropper.CropImageOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +42,9 @@ import kotlinx.coroutines.withContext
 class TrackerCaptureActivity : ComponentActivity() {
   private val journal by lazy { TrackerCaptureJournal(this) }
   private var external = false
+  private var scannerProviderStamp = 0L
+  private var retriedProviderUpdate = false
+  private var checkingScannerReturn = false
   private val timer = Handler(Looper.getMainLooper())
   private val scannerTimeout = Runnable { end("scan-unavailable") }
   private val permission = registerForActivityResult(RequestPermission()) { allowed ->
@@ -70,7 +74,7 @@ class TrackerCaptureActivity : ComponentActivity() {
     val uri = result.data?.let { GmsDocumentScanningResult.fromActivityResultIntent(it)?.pages?.singleOrNull()?.imageUri }
     when {
       result.data?.hasExtra(StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true -> end("scan-unavailable")
-      result.resultCode == Activity.RESULT_CANCELED -> end("cancelled")
+      result.resultCode == Activity.RESULT_CANCELED -> handleScannerReturn()
       result.resultCode == Activity.RESULT_OK && uri != null -> accept(uri)
       else -> end("error", "The scanner did not return a reviewed page.")
     }
@@ -95,9 +99,13 @@ class TrackerCaptureActivity : ComponentActivity() {
     })
     onBackPressedDispatcher.addCallback(this) { if (journal.reviewedUri == null) end("cancelled") }
     external = savedInstanceState?.getBoolean("external") ?: false
+    scannerProviderStamp = savedInstanceState?.getLong("scannerProviderStamp") ?: 0L
+    retriedProviderUpdate = savedInstanceState?.getBoolean("retriedProviderUpdate") ?: false
+    checkingScannerReturn = savedInstanceState?.getBoolean("checkingScannerReturn") ?: false
     val reviewed = journal.reviewedUri
     when {
       reviewed != null -> publish(Uri.parse(reviewed))
+      checkingScannerReturn -> handleScannerReturn()
       external -> Unit // The restored launcher will receive the camera, crop or scanner result.
       journal.source == "scan" -> prepareScanner()
       journal.source == "library" -> open { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
@@ -125,7 +133,35 @@ class TrackerCaptureActivity : ComponentActivity() {
     crop.launch(Intent(this, CropImageActivity::class.java).putExtra(CropImage.CROP_IMAGE_EXTRA_BUNDLE, args))
   }
 
+  @Suppress("DEPRECATION")
+  private fun providerStamp(): Long = try {
+    packageManager.getPackageInfo("com.google.android.gms", 0).lastUpdateTime
+  } catch (_: PackageManager.NameNotFoundException) { 0L }
+
+  private fun handleScannerReturn() {
+    external = false
+    checkingScannerReturn = true
+    lifecycleScope.launch {
+      // Android can cancel the scanner as Play replaces its own package on first use.
+      // Give PackageManager time to commit the replacement before comparing versions.
+      if (providerStamp() == scannerProviderStamp) delay(800)
+      if (isFinishing) return@launch
+      checkingScannerReturn = false
+      val current = providerStamp()
+      val replaced = scannerProviderStamp > 0L && current > 0L && current != scannerProviderStamp
+      when {
+        !replaced -> end("cancelled")
+        retriedProviderUpdate -> end("scan-unavailable")
+        else -> {
+          retriedProviderUpdate = true
+          prepareScanner()
+        }
+      }
+    }
+  }
+
   private fun prepareScanner() {
+    scannerProviderStamp = providerStamp()
     val options = GmsDocumentScannerOptions.Builder()
       .setPageLimit(1).setGalleryImportAllowed(true)
       .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
@@ -188,6 +224,9 @@ class TrackerCaptureActivity : ComponentActivity() {
 
   override fun onSaveInstanceState(outState: Bundle) {
     outState.putBoolean("external", external)
+    outState.putLong("scannerProviderStamp", scannerProviderStamp)
+    outState.putBoolean("retriedProviderUpdate", retriedProviderUpdate)
+    outState.putBoolean("checkingScannerReturn", checkingScannerReturn)
     super.onSaveInstanceState(outState)
   }
 

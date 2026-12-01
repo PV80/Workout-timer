@@ -95,33 +95,38 @@ def shot(label):
     (OUT / (label+'.xml')).write_text(d.dump_hierarchy(compressed=False))
 
 
-def open_scanner_gallery():
-    # Play services delivers its own UI and can need a first-use module download.
+def photograph_with_scanner():
     for attempt in range(3):
         tap('^Scan tracker page$')
-        deadline=time.monotonic()+90
+        deadline = time.monotonic() + 90
+        viewfinder_at = None
         while time.monotonic() < deadline:
-            root=tree()
-            if match(root,'^Document scanner unavailable$'):
+            root = tree()
+            if match(root, '^Document scanner unavailable$'):
                 shot('provider-unavailable')
                 tap('^Cancel$')
-                print('SDK preparation unavailable on attempt',attempt+1,flush=True)
                 time.sleep(12)
                 break
-            gallery = match(root,r'^(import|gallery|photos|choose from gallery)$|import.*(gallery|photo|image)|select.*(from gallery)') or match(root,r':id/[^/]*(gallery|import)[^/]*$',True)
-            if gallery:
-                shot('scanner-viewfinder')
-                click(gallery)
+            if match(root, r':id/scan_done_button$', True):
                 return
-            intro=match(root,'^(while using the app|only this time|continue|i agree|got it|start scanning|allow)$')
+            shutter = match(root, r':id/capture_button$', True)
+            if shutter:
+                if viewfinder_at is None:
+                    shot('live-camera-viewfinder')
+                    viewfinder_at = time.monotonic()
+                if time.monotonic() - viewfinder_at > 7:
+                    click(shutter)
+                    tap_review = d(resourceIdMatches=r'.*:id/scan_done_button')
+                    if tap_review.wait(timeout=12):
+                        return
+            intro = match(root, '^(while using the app|only this time|continue|i agree|got it|allow)$')
             if intro:
                 click(intro)
-            else:
-                time.sleep(.7)
+            time.sleep(.4)
         else:
-            shot('scanner-startup')
-            raise AssertionError('SDK did not reach a usable viewfinder')
-    raise AssertionError('Google Play services could not supply a scanner to this emulator')
+            shot('camera-trouble')
+            raise AssertionError('The scanner camera did not produce a page preview')
+    raise AssertionError('Google Play services scanner did not become available')
 
 
 def finish_workout():
@@ -162,26 +167,10 @@ def run(apk):
     adb('shell','svc','data','enable')
     adb('shell','wm','dismiss-keyguard')
     adb('shell','mkdir','-p','/sdcard/Pictures')
-    target='/sdcard/Pictures/scanner-angled-fixture.jpg'
-    adb('push',OUT/'skewed-source.jpg',target)
-    adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+target)
     adb('shell','pm','grant',APP,'android.permission.POST_NOTIFICATIONS')
     adb('shell','am','start','-W','-n',APP+'/.MainActivity')
     finish_workout()
-    open_scanner_gallery()
-
-    deadline=time.monotonic()+30
-    while time.monotonic()<deadline:
-        root=tree()
-        thumb = match(root, r':id/(icon_thumbnail|photopicker_item_thumbnail|thumbnail)$', True)
-        thumb = thumb or match(root,r'^photo taken|^scanner-angled-fixture')
-        if thumb:
-            click(thumb)
-            break
-        time.sleep(.6)
-    else:
-        shot('picker')
-        raise AssertionError('Fixture absent from scanner gallery picker')
+    photograph_with_scanner()
 
     saw_review=False
     deadline=time.monotonic()+65
@@ -200,7 +189,23 @@ def run(apk):
     else:
         shot('scanner-result')
         raise AssertionError('Scan did not return a confirmed page to the app')
+    assert saw_review, 'The scanner skipped the camera page review'
     tap('^OK$')
+    tap('^Back$')
+    tap('^History$')
+    row = d(resourceIdMatches=r'.*history-session-.+')
+    assert row.wait(timeout=15) and row.count == 1
+    row.click()
+    for _ in range(9):
+        button = match(tree(), '^View tracker photo$')
+        if button:
+            click(button)
+            break
+        d.swipe(500, 1450, 500, 550, .4)
+    else:
+        raise AssertionError('The finished workout did not contain the photographed page')
+    shot('camera-page-in-history')
+    tap('^Close photo$')
     print('Scanner returned a reviewed image from workout completion.',flush=True)
 
     query=adb('shell','content','query','--uri','content://media/external/images/media',

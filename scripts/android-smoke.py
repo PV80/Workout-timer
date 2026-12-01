@@ -193,36 +193,61 @@ def take_tracker_fixture(kill_background=False):
     tap('Use regular camera')
     shutter = device(descriptionMatches=r'(?i)(shutter|take photo|take picture|capture photo)')
     shutter_id = device(resourceIdMatches=r'.*:id/(shutter_button|photo_capture|shutter)')
-    until = time.monotonic() + 30
+    def ready_shutter():
+        for candidate in (shutter, shutter_id):
+            if candidate.exists and candidate.info.get('enabled'):
+                return candidate
+        return None
+
+    until = time.monotonic() + 35
     while time.monotonic() < until:
-        if shutter.exists or shutter_id.exists:
-            if kill_background:
-                owner = (shutter if shutter.exists else shutter_id).info['packageName']
-                assert owner != PACKAGE, 'Expected an external camera'
-                pid = adb('shell', 'pidof', PACKAGE)
-                assert pid and pid.isdigit(), pid
-                # Drop only the background process. force-stop would also cancel the task and its result.
-                adb('shell', 'kill', '-9', pid)
-                assert pid not in adb('shell', 'pidof', PACKAGE, check=False).split()
-                print(f'Killed background workout process {pid} with {owner} still displaying the shutter.', flush=True)
-            (shutter if shutter.exists else shutter_id).click()
+        button = ready_shutter()
+        if button is not None:
             break
         for label in ('No thanks', 'OK, GOT IT', 'While using the app', 'Continue', 'Next'):
-            button = device(textMatches='(?i)' + re.escape(label))
-            if button.exists:
-                button.click()
+            onboarding = device(textMatches='(?i)' + re.escape(label))
+            if onboarding.exists:
+                onboarding.click()
                 break
         time.sleep(.5)
     else:
-        raise AssertionError('The system camera shutter never appeared')
+        raise AssertionError('The system camera shutter never became ready')
+
+    if kill_background:
+        owner = button.info['packageName']
+        assert owner != PACKAGE, 'Expected an external camera'
+        pid = adb('shell', 'pidof', PACKAGE)
+        assert pid and pid.isdigit(), pid
+        # force-stop would also cancel the task and its result.
+        adb('shell', 'kill', '-9', pid)
+        assert pid not in adb('shell', 'pidof', PACKAGE, check=False).split()
+        print(f'Killed background workout process {pid} with {owner} still displaying the shutter.', flush=True)
+
     approve = device(descriptionMatches=r'(?i)(review done|done|ok|save|confirm|save photo)')
-    if not approve.wait(timeout=9):
-        approve = device(resourceIdMatches=r'.*:id/(done_button|review_done|btn_done|photo_done|intent_review_done)')
-    assert approve.wait(timeout=6), 'Camera did not offer to use the captured photo'
-    approve.click()
+    approve_id = device(resourceIdMatches=r'.*:id/(done_button|review_done|btn_done|photo_done|intent_review_done)')
     crop = device(resourceIdMatches=r'.*:id/crop_image_menu_crop')
-    assert crop.wait(timeout=15), 'Camera photo did not reach the cropper'
+    pressed = 0
+    next_press = time.monotonic() + 1
+    until = time.monotonic() + 35
+    while time.monotonic() < until:
+        if crop.exists:
+            break
+        review = approve if approve.exists else approve_id
+        if review.exists and review.info.get('enabled'):
+            review.click()
+            break
+        # Camera2 can ignore an early tap while its preview or output provider restarts.
+        # Retry only while the camera still exposes its enabled viewfinder shutter.
+        if pressed < 3 and time.monotonic() >= next_press:
+            button = ready_shutter()
+            if button is not None:
+                button.click()
+                pressed += 1
+                next_press = time.monotonic() + 4
+        time.sleep(.4)
+    assert pressed and crop.wait(timeout=15), 'The external camera did not return a photo for crop and review'
     crop.click()
+
 
 
 def write_storage_fixture(label, key, value):

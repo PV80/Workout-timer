@@ -14,7 +14,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check source of the candidate APK
-        run: git diff --exit-code 601c8ea72186f54d7a6143e37f372abbba448554 HEAD -- . ':(exclude).github/workflows/verify-live-camera.yml' ':(exclude)scripts/android-scan-live.py'
+        run: git diff --exit-code c52392641eb7b114e0eb6cbf545b3a34c2dad6c3 HEAD -- . ':(exclude).github/workflows/verify-live-camera.yml' ':(exclude)scripts/android-scan-live.py'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,7 +23,7 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const params = { owner: context.repo.owner, repo: context.repo.repo, run_id: 46564453516 };
+            const params = { owner: context.repo.owner, repo: context.repo.repo, run_id: 46565425323 };
             for (let i=0; i<80; i++) {
               const result = await github.rest.actions.listWorkflowRunArtifacts(params);
               if (result.data.artifacts.some(a=>a.name==='workout-timer-update-existing-debug' && !a.expired)) return;
@@ -36,7 +36,7 @@ jobs:
         with:
           name: workout-timer-update-existing-debug
           path: apk
-          run-id: 46564453516
+          run-id: 46565425323
           github-token: ${{ github.token }}
       - name: Download the previous scanner update for an in-place install
         uses: actions/download-artifact@v4

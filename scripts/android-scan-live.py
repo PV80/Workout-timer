@@ -129,7 +129,7 @@ def photograph_with_scanner():
     raise AssertionError('Google Play services scanner did not become available')
 
 
-def finish_workout():
+def start_tuesday():
     # Use the normal buttons from the first set through completion on a Play Store image.
     for _ in range(12):
         start = match(tree(), '^Start tuesday workout$')
@@ -139,8 +139,23 @@ def finish_workout():
         d.swipe(500, 1450, 500, 550, .4)
     else:
         raise AssertionError('Could not start the Tuesday workout')
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        root = tree()
+        skip = match(root, '^Not now$')
+        done = match(root, '^Done$')
+        if skip:
+            click(skip)
+        elif done:
+            click(done)
+            return
+        time.sleep(.4)
+    raise AssertionError('The installed 1.3.0 workout did not reach its first set')
+
+
+def finish_workout():
     until = time.monotonic() + 160
-    sets = 0
+    sets = 1
     while time.monotonic() < until:
         root = tree()
         if match(root, '^Scan tracker page$'):
@@ -162,13 +177,20 @@ def finish_workout():
 def run(apk):
     make_fixture(OUT/'skewed-source.jpg')
     print('Original coverage/rules:',picture(OUT/'skewed-source.jpg'),flush=True)
-    print(adb('install','-r',apk).decode(),flush=True)
+    old = next(Path('baseline').glob('*.apk'))
+    print(adb('install',old).decode(),flush=True)
     adb('shell','svc','wifi','enable')
     adb('shell','svc','data','enable')
     adb('shell','wm','dismiss-keyguard')
     adb('shell','mkdir','-p','/sdcard/Pictures')
     adb('shell','pm','grant',APP,'android.permission.POST_NOTIFICATIONS')
     adb('shell','am','start','-W','-n',APP+'/.MainActivity')
+    start_tuesday()
+    assert d(text='SKIP BREAK').wait(timeout=15)
+    print(adb('install','-r',apk).decode(), flush=True)
+    adb('shell','am','start','-W','-n',APP+'/.MainActivity')
+    assert d(text='SKIP BREAK').wait(timeout=25), '1.3.1 lost the first set from 1.3.0'
+    print('In-place update retained the first set taken on 1.3.0.', flush=True)
     finish_workout()
     photograph_with_scanner()
 

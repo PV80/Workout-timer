@@ -128,7 +128,8 @@ export default function CompleteScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: isCompact ? 182 : 196 }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
       >
         <EntranceView style={[styles.hero, isCompact && styles.heroCompact]}>
@@ -350,7 +351,6 @@ const styles = StyleSheet.create({
   exportWeekText: { color: theme.green, fontWeight: '700', fontSize: 14 },
 
   ctaContainer: {
-    position: 'absolute', left: 0, right: 0, bottom: 0,
     paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, gap: 8, backgroundColor: theme.background, borderTopWidth: 1, borderTopColor: theme.border,
   },
   doneBtn: {

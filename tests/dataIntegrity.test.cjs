@@ -116,16 +116,37 @@ function pageCapture() {
   const files = new Map(), album = new Map(), calls = [], reads = [];
   const config = { cancel: false, cameraAllowed: true, albumFails: false, readFails: false };
   let id = 0;
-  const pick = source => async () => {
+  let pending = null;
+  function deliver(request) {
+    const source = request.source;
     calls.push(source);
-    return config.cancel ? { canceled: true } : { assets: [{ base64: 'jpeg-' + id }] };
-  };
+    let status = 'approved';
+    if (source === 'camera' && !config.cameraAllowed) status = 'no-permission';
+    else if (config.cancel) status = 'cancelled';
+    else if (source === 'scan' && config.scannerFails) status = 'scan-unavailable';
+    else if (config.badScan) status = 'error';
+    else if (config.nativeWriteFails) status = 'save-failed';
+    pending = { request, status };
+    if (status === 'approved') files.set(request.photoId, source === 'scan' ? 'corrected JPEG' : 'JPEG ' + id);
+  }
   const capture = load('src/utils/trackerCapture.ts', {
     useTrackerStore: tracker.useTrackerStore, weekKey, localDate,
     Crypto: { randomUUID: () => '4d1f9900-abba-4444-8000-' + String(++id).padStart(12, '0') },
-    ImagePicker: { requestCameraPermissionsAsync: async () => ({ granted: config.cameraAllowed }),
-      launchCameraAsync: pick('camera'), launchImageLibraryAsync: pick('library') },
-    writeTrackerPhoto: async (id, jpeg) => files.set(id, jpeg), readTrackerPhoto: async id => files.get(id),
+    pendingNativeCapture: async () => pending,
+    startNativeCapture: async request => deliver(request),
+    reopenNativeCapture: async id => {
+      assert.equal(id, pending.request.photoId);
+      if (pending.status === 'save-failed' && !config.nativeWriteFails) {
+        pending.status = 'approved';
+        files.set(id, 'reviewed original');
+      } else deliver(pending.request);
+    },
+    clearNativeCapture: async id => {
+      assert.equal(id, pending.request.photoId);
+      if (config.clearFails) throw Error('interrupted after attachment');
+      pending = null;
+    },
+    readTrackerPhoto: async id => files.get(id),
     discardPrivatePhoto: async id => files.delete(id),
     copyToTrackerAlbum: async photo => {
       if (config.albumFails) throw Error('gallery unavailable');
@@ -136,8 +157,8 @@ function pageCapture() {
       if (config.readFails) throw Error('offline');
       return { month: 'September', day: 'Tuesday', weekNumber: 2, exercises: entry('Squat').exercises };
     },
-  }, 'runTrackerCapture,savePhoneCopy,readPageEntries,linkTrackerEntry');
-  return { ...capture, ...tracker, state: () => tracker.useTrackerStore.getState(), files, album, calls, reads, config };
+  }, 'runTrackerCapture,recoverTrackerCapture,discardTrackerCapture,savePhoneCopy,readPageEntries,linkTrackerEntry');
+  return { ...capture, ...tracker, state: () => tracker.useTrackerStore.getState(), files, album, calls, reads, config, pending: () => pending, restore: page => { pending = page; } };
 }
 
 test('late camera capture attaches to the exact workout, saves a JPEG without a key, and reads the selected column later', async () => {
@@ -172,8 +193,11 @@ test('cancel, denied camera access and a failed durable write leave the workout 
   r.config.cancel = true; assert.equal((await r.runTrackerCapture('library', workout)).status, 'cancelled');
   r.config.cameraAllowed = false; assert.equal((await r.runTrackerCapture('camera', workout)).status, 'no-permission');
   r.config.cancel = false; r.fail(true);
-  assert.equal((await r.runTrackerCapture('library', workout)).status, 'error');
-  assert.deepEqual(r.state().entries, [saved]); assert.equal(r.files.size, 1); assert.equal(r.album.size, 1);
+  assert.equal((await r.runTrackerCapture('library', workout)).status, 'pending-save');
+  assert.deepEqual(r.state().entries, [saved]); assert.equal(r.files.size, 2); assert.equal(r.album.size, 1);
+  r.fail(false);
+  const retry = await r.recoverTrackerCapture(() => {});
+  assert.equal(retry.result.status, 'saved'); assert.equal(r.files.size, 1); assert.equal(r.album.size, 2);
 });
 
 test('linking a legacy page then attaching a photo preserves its manually corrected values and avoids duplicate rows', async () => {
@@ -221,4 +245,98 @@ test('a restored photo link accepts a dated ID, rejects paths and impossible dat
 test('Excel receives UTF-8 CSV with a single BOM so printed week headings and multiplication signs survive', async () => {
   const r = exporter(); await r.exportWeekFiles([{ ...entry('Legs — 4×8'), day: 'TUESDAY — Legs' }], [], week);
   assert.ok(r.writes[0].data.startsWith('\uFEFFcaptured,')); assert.match(r.writes[0].data, /TUESDAY — Legs/);
+});
+
+test('an approved scan sends the same corrected JPEG to History, the album and handwriting recognition', async () => {
+  const r = pageCapture();
+  await r.state().setApiKey('test-key');
+  const result = await r.runTrackerCapture('scan', workout, 2);
+  assert.equal(result.status, 'saved');
+  assert.deepEqual(r.calls, ['scan']);
+  const page = r.state().entries[0];
+  assert.equal(page.sessionId, workout.id);
+  assert.equal(page.workoutDate, '2026-09-22');
+  assert.equal(page.weekKey, '2026-W39');
+  assert.equal(r.files.get(page.photo.id), 'corrected JPEG');
+  assert.equal(r.album.get(page.photo.id), 'corrected JPEG');
+  assert.equal(r.reads[0].jpeg, 'corrected JPEG');
+  assert.equal(r.reads[0].selection.column, 2);
+  assert.equal(page.photo.needsReading, false);
+});
+
+test('cancelling the scanner or losing its provider leaves the old page and timings available for a manual retry', async () => {
+  const r = pageCapture();
+  const original = (await r.runTrackerCapture('library', workout)).entry;
+  r.config.cancel = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'cancelled');
+  r.config.cancel = false; r.config.scannerFails = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'scan-unavailable');
+  assert.deepEqual(r.calls, ['library', 'scan', 'scan']);
+  assert.deepEqual(r.state().entries, [original]);
+  assert.equal(r.album.size, 1);
+  assert.equal((await r.runTrackerCapture('camera', workout)).status, 'saved');
+});
+
+test('an unreadable scan cleans up the partial copy and keeps any earlier tracker photo', async () => {
+  const r = pageCapture();
+  const first = (await r.runTrackerCapture('scan', workout)).entry;
+  r.config.badScan = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'error');
+  assert.deepEqual(r.state().entries, [first]); assert.equal(r.album.size, 1);
+  assert.equal(r.files.size, 1); assert.ok(r.files.has(first.photo.id));
+});
+
+test('cold start reopens the pending capture for the finished session, even with another later session on the same day', async () => {
+  const r = pageCapture();
+  const later = { ...workout, id: 'later', date: '2026-09-22T20:00:00Z' };
+  const other = (await r.runTrackerCapture('camera', later)).entry;
+  r.config.clearFails = true;
+  await r.runTrackerCapture(undefined, workout, 2, 'complete');
+  const { request } = r.pending();
+  assert.equal(request.source, 'scan');
+  assert.deepEqual(request.session, workout); assert.equal(request.origin, 'complete');
+  const restarted = pageCapture();
+  await restarted.state().addEntry(other);
+  restarted.restore({ request, status: 'waiting' });
+  const result = await restarted.recoverTrackerCapture(original => assert.deepEqual(original, request));
+  assert.equal(result.result.status, 'saved');
+  assert.equal(result.result.entry.sessionId, workout.id);
+  assert.equal(result.result.entry.photo.column, 2);
+  assert.equal(restarted.state().entries.length, 2);
+  assert.deepEqual(restarted.state().entries[1], other);
+  assert.equal(await restarted.recoverTrackerCapture(() => assert.fail('duplicate recovery')), null);
+});
+
+test('replaying an approved result after the page, album and OCR were saved does not repeat any of them', async () => {
+  const r = pageCapture();
+  await r.state().setApiKey('test-key');
+  r.config.clearFails = true;
+  assert.equal((await r.runTrackerCapture('scan', workout)).status, 'pending-save');
+  const saved = r.state().entries[0];
+  r.config.clearFails = false;
+  const results = await Promise.all([r.recoverTrackerCapture(() => {}), r.recoverTrackerCapture(() => {})]);
+  assert.equal(results.filter(x => x?.result.status === 'saved').length, 1);
+  assert.deepEqual(r.state().entries, [saved]); assert.equal(r.reads.length, 1); assert.equal(r.album.size, 1);
+});
+
+test('discarding a pending retake keeps the original workout photo', async () => {
+  const r = pageCapture(); const prior = (await r.runTrackerCapture('library', workout)).entry;
+  r.fail(true);
+  const pending = await r.runTrackerCapture('camera', workout);
+  assert.equal(pending.status, 'pending-save');
+  await r.discardTrackerCapture(pending.id);
+  assert.deepEqual(r.state().entries, [prior]); assert.equal(r.files.size, 1);
+  assert.ok(r.files.has(prior.photo.id)); assert.equal(r.pending(), null);
+});
+
+test('a temporary storage failure after review retries the same approved crop without reopening the camera', async () => {
+  const r = pageCapture();
+  r.config.nativeWriteFails = true;
+  const failed = await r.runTrackerCapture('camera', workout, undefined, 'complete');
+  assert.equal(failed.status, 'pending-save'); assert.deepEqual(r.state().entries, []);
+  r.config.nativeWriteFails = false;
+  const recovered = await r.recoverTrackerCapture(() => {});
+  assert.equal(recovered.result.status, 'saved'); assert.deepEqual(r.calls, ['camera']);
+  assert.equal(recovered.result.entry.photo.id, failed.id);
+  assert.equal(r.album.get(failed.id), 'reviewed original');
 });

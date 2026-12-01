@@ -24,9 +24,9 @@ async function advance(action: () => Promise<ActionOutcome> | ActionOutcome): Pr
 }
 
 async function finishSession(): Promise<void> {
-  await saveFinishedWorkout();
+  const sessionId = await saveFinishedWorkout();
   // There may be no mounted navigator during a headless notification event.
-  try { router.replace('/complete'); } catch {}
+  try { if (sessionId) router.replace({ pathname: '/complete', params: { sessionId } }); } catch {}
 }
 
 /** SET / AMRAP / TIMED finished → atomically record it and enter the next phase. */

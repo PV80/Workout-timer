@@ -1,3 +1,5 @@
+import type { TrackerCaptureSource } from '../src/utils/trackerCapture';
+import { TrackerSourcePicker } from '../src/components/TrackerSourcePicker';
 import { useHistoryStore } from '../src/store/historyStore';
 import { weekKey } from '../src/utils/week';
 import { ActionGlyph } from '../src/components/ActionGlyph';
@@ -176,6 +178,7 @@ export default function TrackerScreen() {
   const deleteBodyweight = useTrackerStore((s) => s.deleteBodyweight);
   const clearWeeksBefore = useTrackerStore((s) => s.clearWeeksBefore);
 
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [busy, setBusy] = useState<null | 'capturing' | 'weighing' | 'exporting'>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -183,7 +186,8 @@ export default function TrackerScreen() {
 
   // Friday flow: arriving with ?review=week means "check every day's entries
   // (Edit fixes misreads), then export" — the export is the explicit last step.
-  const { review } = useLocalSearchParams<{ review?: string }>();
+  const { review, entryId } = useLocalSearchParams<{ review?: string; entryId?: string }>();
+  useEffect(() => { if (entryId) setExpandedId(entryId); }, [entryId]);
   const [reviewMode, setReviewMode] = useState(false);
   useEffect(() => {
     if (review === 'week') setReviewMode(true);
@@ -275,18 +279,16 @@ export default function TrackerScreen() {
     }
   }
 
-  function handleCapture() {
-    promptCaptureSource(async (source) => {
-      setBusy('capturing');
-      try {
-        const result = await runTrackerCapture(source);
-        if (handleCaptureResult(result) && result.status === 'saved') {
-          setExpandedId(result.entry.id);
-        }
-      } finally {
-        setBusy(null);
+  async function handleCapture(source: TrackerCaptureSource) {
+    setBusy('capturing');
+    try {
+      const result = await runTrackerCapture(source);
+      if (handleCaptureResult(result, handleCapture) && result.status === 'saved') {
+        setExpandedId(result.entry.id);
       }
-    });
+    } finally {
+      setBusy(null);
+    }
   }
 
   function handleWeighPhoto() {
@@ -346,7 +348,8 @@ export default function TrackerScreen() {
       <PageHeader title="Tracker" subtitle="Your training week, in one place." />
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 140 }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
       >
         <ArtworkHero kind="tracker" label="TRAINING JOURNAL" title="Make it count." subtitle="Capture your reps. Keep your progress." compact inset={false} />
@@ -534,7 +537,7 @@ export default function TrackerScreen() {
           <>
             <TouchableOpacity
               style={styles.captureAnotherBtn}
-              onPress={handleCapture}
+              onPress={() => setSourcesOpen(true)}
               disabled={busy != null}
               activeOpacity={0.7}
               accessibilityRole="button"
@@ -576,7 +579,7 @@ export default function TrackerScreen() {
         ) : (
           <TouchableOpacity
             style={[styles.captureBtn, busy != null && styles.captureBtnBusy]}
-            onPress={handleCapture}
+            onPress={() => setSourcesOpen(true)}
             disabled={busy != null}
             activeOpacity={0.85}
             accessibilityRole="button"
@@ -596,6 +599,7 @@ export default function TrackerScreen() {
           </TouchableOpacity>
         )}
       </View>
+      <TrackerSourcePicker visible={sourcesOpen} onClose={() => setSourcesOpen(false)} onChoose={handleCapture} />
     </SafeAreaView>
   );
 }
@@ -712,7 +716,7 @@ const styles = StyleSheet.create({
   },
   exportText: { fontSize: 15, fontWeight: '600', color: theme.muted },
 
-  ctaContainer: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, paddingBottom: 32, gap: 10 },
+  ctaContainer: { padding: 16, paddingBottom: 32, gap: 10 },
   captureAnotherBtn: {
     height: 44, borderRadius: 18, borderWidth: 1.5, borderColor: theme.border,
     alignItems: 'center', justifyContent: 'center', backgroundColor: theme.background,

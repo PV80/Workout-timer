@@ -1,3 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+  <queries>
+    <package android:name="com.google.android.gms" />
+  </queries>
+  <application>
+    <activity android:name=".TrackerCaptureActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+    <provider android:name=".TrackerCameraProvider" android:authorities="${applicationId}.tracker-camera" android:grantUriPermissions="true" android:exported="false">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/tracker_camera_paths" />
+    </provider>
+  </application>
 </manifest>

@@ -2,7 +2,7 @@
   "expo": {
     "name": "WorkoutTimer",
     "slug": "workout-timer",
-    "version": "1.2.0",
+    "version": "1.3.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -28,7 +28,7 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B1010"
       },
-      "versionCode": 4
+      "versionCode": 6
     },
     "plugins": [
       "expo-router",

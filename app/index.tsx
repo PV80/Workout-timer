@@ -114,8 +114,8 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (!recovered && !recoveredCompletion) return;
-    useWorkoutStore.setState({ recovered: false, recoveredCompletion: false });
-    router.replace(recoveredCompletion ? '/complete' : '/workout');
+    useWorkoutStore.setState({ recovered: false, recoveredCompletion: null });
+    router.replace(recoveredCompletion ? { pathname: '/complete', params: { sessionId: recoveredCompletion } } : '/workout');
   }, [recovered, recoveredCompletion]);
 
   const today = getTodayWorkout();

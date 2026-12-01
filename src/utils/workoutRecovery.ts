@@ -2,7 +2,7 @@ import { useHistoryStore } from '../store/historyStore';
 import { flushWorkout, hydrateWorkout, useWorkoutStore } from '../store/workoutStore';
 
 /** Save the final checkpoint before clearing it; safe to retry after a crash. */
-export async function saveFinishedWorkout(): Promise<void> {
+export async function saveFinishedWorkout(): Promise<string | undefined> {
   const ws = useWorkoutStore.getState();
   if (!ws.activeWorkout || !ws.sessionId || ws.sessionStartedAt == null || !ws.finishPending) return;
   await flushWorkout();
@@ -15,6 +15,7 @@ export async function saveFinishedWorkout(): Promise<void> {
   });
   if (useWorkoutStore.getState().sessionId === ws.sessionId) ws.reset();
   await flushWorkout();
+  return ws.sessionId;
 }
 
 let readiness: Promise<void> | null = null;
@@ -30,10 +31,10 @@ export function ensureWorkoutReady(): Promise<void> {
       if (alreadySaved) {
         ws.reset();
         await flushWorkout();
-        useWorkoutStore.setState({ recoveredCompletion: true });
+        useWorkoutStore.setState({ recoveredCompletion: ws.sessionId });
       } else if (ws.finishPending) {
         await saveFinishedWorkout();
-        useWorkoutStore.setState({ recoveredCompletion: true });
+        useWorkoutStore.setState({ recoveredCompletion: ws.sessionId });
       }
     })().catch((error) => { readiness = null; throw error; });
   }

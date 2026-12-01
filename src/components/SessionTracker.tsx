@@ -1,3 +1,5 @@
+import type { TrackerCaptureSource } from '../utils/trackerCapture';
+import { TrackerSourcePicker } from './TrackerSourcePicker';
 import React, { useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ActionGlyph } from './ActionGlyph';
@@ -5,13 +7,14 @@ import { TrackerPhotoCard, WeekColumnPicker } from './TrackerPhotoCard';
 import { useTrackerStore } from '../store/trackerStore';
 import { theme } from '../theme';
 import { WorkoutSession } from '../types';
-import { handleCaptureResult, promptCaptureSource } from '../utils/capturePrompts';
+import { handleCaptureResult } from '../utils/capturePrompts';
 import { linkTrackerEntry, runTrackerCapture } from '../utils/trackerCapture';
 import { exportWeekFiles } from '../utils/exportWeek';
 import { weekKey } from '../utils/week';
 
 export function SessionTracker({ session }: { session: WorkoutSession }) {
   const entries = useTrackerStore(s => s.entries);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [column, setColumn] = useState<number>();
   const week = weekKey(new Date(session.date));
@@ -19,12 +22,10 @@ export function SessionTracker({ session }: { session: WorkoutSession }) {
   const candidates = linked ? [] : entries.filter(e => !e.sessionId && e.weekKey === week &&
     (!e.day || e.day.toLowerCase().includes(session.day.toLowerCase())));
 
-  function capture() {
-    promptCaptureSource(async source => {
-      setBusy(true);
-      try { handleCaptureResult(await runTrackerCapture(source, session, column)); }
-      finally { setBusy(false); }
-    });
+  async function capture(source: TrackerCaptureSource) {
+    setBusy(true);
+    try { handleCaptureResult(await runTrackerCapture(source, session, column), capture); }
+    finally { setBusy(false); }
   }
 
   async function link(id: string) {
@@ -57,7 +58,7 @@ export function SessionTracker({ session }: { session: WorkoutSession }) {
         <Text style={styles.caption}>{e.capturedAt.slice(0, 10)} · {e.exercises.length} exercises</Text>
       </TouchableOpacity>)}
     {!linked?.photo && week !== weekKey() && <WeekColumnPicker value={column} onChange={setColumn} />}
-    <TouchableOpacity accessibilityRole="button" onPress={capture} disabled={busy} style={styles.button}>
+    <TouchableOpacity accessibilityRole="button" onPress={() => setSourcesOpen(true)} disabled={busy} style={styles.button}>
       <ActionGlyph kind="capture" size={24} />
       <Text style={styles.action}>{busy ? 'Saving…' : linked?.photo ? 'Replace tracker photo' : linked ? 'Attach photo to logged page' : candidates.length ? 'Log a separate tracker page' : 'Log tracker page'}</Text>
     </TouchableOpacity>
@@ -65,6 +66,7 @@ export function SessionTracker({ session }: { session: WorkoutSession }) {
       <Text style={styles.action}>Export workout week · {week}</Text>
     </TouchableOpacity>}
 
+    <TrackerSourcePicker visible={sourcesOpen} onClose={() => setSourcesOpen(false)} onChoose={capture} />
   </View>;
 }
 

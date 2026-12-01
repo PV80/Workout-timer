@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import { Stack } from 'expo-router';
+import { Stack, useRootNavigationState } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -14,10 +14,24 @@ import {
 } from '../src/utils/notificationService';
 import { warmUpAlert } from '../src/utils/alertService';
 import { MotionProvider, useMotionEnabled } from '../src/components/Motion';
+import { resumeTrackerPage } from '../src/utils/capturePrompts';
 import { theme } from '../src/theme';
 
 export default function RootLayout() {
   return <MotionProvider><RootNavigator /></MotionProvider>;
+}
+
+function TrackerCaptureRecovery() {
+  const navigationKey = useRootNavigationState()?.key;
+  useEffect(() => {
+    if (!navigationKey) return;
+    if (AppState.currentState === 'active') void resumeTrackerPage();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void resumeTrackerPage();
+    });
+    return () => subscription.remove();
+  }, [navigationKey]);
+  return null;
 }
 
 function RootNavigator() {
@@ -80,6 +94,7 @@ function RootNavigator() {
           <Stack.Screen name="settings" />
           <Stack.Screen name="tracker" />
         </Stack>
+        <TrackerCaptureRecovery />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

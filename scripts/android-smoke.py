@@ -4,6 +4,7 @@ Check a real in-place update, checkpoint survival, and artwork pixels while offl
 The emulator must be an AOSP/google_apis image with adb root support.
 """
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -73,8 +74,13 @@ def tap(label, scroll=False):
             adb('shell','input','tap',(x1+x2)//2,(y1+y2)//2)
             time.sleep(1)
             continue
-        if scroll:
-            adb('shell', 'input', 'swipe', 500, 1450, 500, 600, 400)
+        scroll_areas = [bounds(n) for n in root.iter('node')
+                        if scroll and n.get('package') == PACKAGE and n.get('scrollable') == 'true']
+        if scroll_areas:
+            left, top, right, bottom = max(scroll_areas, key=lambda b: (b[2]-b[0])*(b[3]-b[1]))
+            x = (left + right) // 2
+            inset = (bottom - top) // 5
+            adb('shell', 'input', 'swipe', x, bottom - inset, x, top + inset, 400)
         else:
             time.sleep(1)
     visible=[n.get('text') or n.get('content-desc') for n in root.iter('node') if n.get('text') or n.get('content-desc')]
@@ -181,33 +187,129 @@ def pick_tracker_fixture():
     crop.click()
 
 
-def take_tracker_fixture():
+def take_tracker_fixture(kill_background=False):
     # Exercise the Android camera intent on an emulator with a virtual back camera.
     adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.CAMERA')
-    tap('Take photo')
+    tap('Use regular camera')
     shutter = device(descriptionMatches=r'(?i)(shutter|take photo|take picture|capture photo)')
     shutter_id = device(resourceIdMatches=r'.*:id/(shutter_button|photo_capture|shutter)')
-    until = time.monotonic() + 30
+    def ready_shutter():
+        for candidate in (shutter, shutter_id):
+            if candidate.exists and candidate.info.get('enabled'):
+                return candidate
+        return None
+
+    until = time.monotonic() + 35
     while time.monotonic() < until:
-        if shutter.exists or shutter_id.exists:
-            (shutter if shutter.exists else shutter_id).click()
+        button = ready_shutter()
+        if button is not None:
             break
         for label in ('No thanks', 'OK, GOT IT', 'While using the app', 'Continue', 'Next'):
-            button = device(textMatches='(?i)' + re.escape(label))
-            if button.exists:
-                button.click()
+            onboarding = device(textMatches='(?i)' + re.escape(label))
+            if onboarding.exists:
+                onboarding.click()
                 break
         time.sleep(.5)
     else:
-        raise AssertionError('The system camera shutter never appeared')
+        raise AssertionError('The system camera shutter never became ready')
+
+    if kill_background:
+        owner = button.info['packageName']
+        assert owner != PACKAGE, 'Expected an external camera'
+        pid = adb('shell', 'pidof', PACKAGE)
+        assert pid and pid.isdigit(), pid
+        # force-stop would also cancel the task and its result.
+        adb('shell', 'kill', '-9', pid)
+        assert pid not in adb('shell', 'pidof', PACKAGE, check=False).split()
+        print(f'Killed background workout process {pid} with {owner} still displaying the shutter.', flush=True)
+
     approve = device(descriptionMatches=r'(?i)(review done|done|ok|save|confirm|save photo)')
-    if not approve.wait(timeout=9):
-        approve = device(resourceIdMatches=r'.*:id/(done_button|review_done|btn_done|photo_done|intent_review_done)')
-    assert approve.wait(timeout=6), 'Camera did not offer to use the captured photo'
-    approve.click()
+    approve_id = device(resourceIdMatches=r'.*:id/(done_button|review_done|btn_done|photo_done|intent_review_done)')
     crop = device(resourceIdMatches=r'.*:id/crop_image_menu_crop')
-    assert crop.wait(timeout=15), 'Camera photo did not reach the cropper'
+    pressed = 0
+    next_press = time.monotonic() + 1
+    until = time.monotonic() + 35
+    while time.monotonic() < until:
+        if crop.exists:
+            break
+        review = approve if approve.exists else approve_id
+        if review.exists and review.info.get('enabled'):
+            review.click()
+            break
+        # Camera2 can ignore an early tap while its preview or output provider restarts.
+        # Retry only while the camera still exposes its enabled viewfinder shutter.
+        if pressed < 3 and time.monotonic() >= next_press:
+            button = ready_shutter()
+            if button is not None:
+                button.click()
+                pressed += 1
+                next_press = time.monotonic() + 4
+        time.sleep(.4)
+    assert pressed and crop.wait(timeout=15), 'The external camera did not return a photo for crop and review'
     crop.click()
+
+
+
+def write_storage_fixture(label, key, value):
+    with sqlite3.connect(OUT / label / 'RKStorage') as db:
+        db.execute('INSERT OR REPLACE INTO catalystLocalStorage VALUES (?,?)', (key, json.dumps(value)))
+        db.commit()
+        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    target = f'/data/data/{PACKAGE}/databases/RKStorage'
+    adb('push', OUT / label / 'RKStorage', '/data/local/tmp/tracker-fixture.db')
+    adb('shell', f'cat /data/local/tmp/tracker-fixture.db > {target} && rm -f {target}-wal {target}-shm')
+
+
+def check_finished_workout_capture():
+    label = 'before-finished-capture'
+    previous = read_storage(label)
+    now = int(adb('shell', 'date', '+%s')) * 1000
+    workout = dict(day='friday', dayOfWeek=5, name='FRIDAY', muscleGroups='Back & Rear Delts',
+                   exercises=[dict(id='rear-delt-flyes', name='Rear Delt Dumbbell Flyes', type='STANDARD', sets=3, reps='15')])
+    records = [dict(exerciseId='rear-delt-flyes', exerciseName='Rear Delt Dumbbell Flyes', setNumber=n,
+                    predictedSetDuration=45, actualSetDuration=23, predictedBreakDuration=60, actualBreakDuration=50,
+                    completedAt=datetime.fromtimestamp(now/1000 - 240 + n*75, timezone.utc).isoformat()) for n in (1, 2)]
+    selected = 'finished-camera-recovery'
+    state = dict(sessionId=selected, sessionStartedAt=now-240000, phaseStartedAt=now-18000,
+                 activeWorkout=workout, currentExerciseIndex=0, currentSetNumber=3, currentPhase='set',
+                 targetDuration=45, pausedAt=None, warningDismissed=False, finishPending=False, setRecords=records)
+    write_storage_fixture(label, 'active_workout', dict(version=1, state=state))
+    launch()
+    tap('DONE')
+    assert device(text='WORKOUT COMPLETE').wait(timeout=20)
+    adb('shell', 'pm', 'disable-user', '--user', '0', 'com.google.android.gms')
+    try:
+        tap('Scan tracker page')
+        assert device(text='Document scanner unavailable').wait(timeout=70)
+        take_tracker_fixture(kill_background=True)
+    finally:
+        adb('shell', 'pm', 'enable', 'com.google.android.gms')
+    assert device(text='Tracker photo attached').wait(timeout=45), 'Completion capture did not resume after process death'
+    tap('OK')
+    assert device(text='Review before export').wait(timeout=15), 'Returned to the wrong screen after Friday capture'
+    tap('View tracker photo', scroll=True)
+    capture('finished-workout-recovered-photo')
+    tap('Close photo')
+    saved = read_storage('after-finished-capture')
+    sessions = json.loads(saved['session_history'])
+    session = next(s for s in sessions if s['id'] == selected)
+    assert session['setRecords'][:2] == records and len(session['setRecords']) == 3
+    assert [s for s in sessions if s['id'] != selected] == json.loads(previous['session_history'])
+    entries = json.loads(saved['tracker_entries'])
+    matches = [e for e in entries if e.get('sessionId') == selected]
+    assert len(matches) == 1 and matches[0]['photo']['inAlbum']
+    assert [e for e in entries if e.get('sessionId') != selected] == json.loads(previous['tracker_entries'])
+    page = matches[0]
+    photo_id = page['photo']['id']
+    indexed = adb('shell', 'content', 'query', '--uri', 'content://media/external/images/media',
+                  '--projection', '_display_name:relative_path:is_pending')
+    rows = [line for line in indexed.splitlines() if photo_id in line and 'is_pending=0' in line]
+    assert len(rows) == 1, rows
+    album = re.search(r'relative_path=([^,]+)', rows[0]).group(1).strip()
+    name = re.search(r'_display_name=([^,]+)', rows[0]).group(1).strip()
+    assert pull_jpeg(f'/sdcard/{album}{name}', 'finished-gallery.jpg') == pull_jpeg(
+        f'/data/data/{PACKAGE}/files/tracker-pages/{photo_id}.jpg', 'finished-app.jpg')
+    print('Finished workout survived camera process death, opened crop and Friday review, and saved exactly one page with all three sets.', flush=True)
 
 
 def check_history_photo():
@@ -222,14 +324,7 @@ def check_history_photo():
     selected = dict(id='fixture-tue', day='tuesday', date=date, totalDuration=32,
                     exercisesCompleted=1, setRecords=[record])
     sessions = [dict(selected, id='fixture-later', date='2026-11-24T16:00:00Z'), selected]
-    with sqlite3.connect(OUT / label / 'RKStorage') as db:
-        db.execute('INSERT OR REPLACE INTO catalystLocalStorage VALUES (?,?)',
-                   ('session_history', json.dumps(sessions)))
-        db.commit()
-        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-    target = f'/data/data/{PACKAGE}/databases/RKStorage'
-    adb('push', OUT / label / 'RKStorage', '/data/local/tmp/tracker-fixture.db')
-    adb('shell', f'cat /data/local/tmp/tracker-fixture.db > {target} && rm -f {target}-wal {target}-shm')
+    write_storage_fixture(label, 'session_history', sessions)
 
     fixture = OUT / 'sample-tracker.jpg'
     Image.new('RGB', (600, 820), '#ddbb82').save(fixture)
@@ -245,7 +340,15 @@ def check_history_photo():
     tap('Log tracker page', scroll=True)
     tap('Cancel')
     tap('Log tracker page')
+    # Exercise the real unavailable-provider path on this disposable emulator.
+    adb('shell', 'pm', 'disable-user', '--user', '0', 'com.google.android.gms')
+    try:
+        tap('Take photo and scan')
+        assert device(text='Document scanner unavailable').wait(timeout=70), 'Missing scanner did not offer a photo fallback'
+    finally:
+        adb('shell', 'pm', 'enable', 'com.google.android.gms')
     tap('Choose from library')
+    print('Scanner fallback returned to gallery capture for the selected workout.', flush=True)
     pick_tracker_fixture()
     assert device(text='Tracker photo attached').wait(timeout=20), 'Capture did not finish offline'
     tap('OK')
@@ -356,6 +459,7 @@ try:
     tap('Tracker')
     check_artwork('compatible-tracker')
     check_history_photo()
+    check_finished_workout_capture()
     if a.release:
         # The keys deliberately differ. Production release is tested as a clean
         # install; it must not be offered as an update to debug-signed users.

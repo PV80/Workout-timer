@@ -2,6 +2,7 @@ import { requireNativeModule } from 'expo';
 import * as FileSystem from 'expo-file-system';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { TrackerPhoto } from '../types';
+import type { PageRequest, NativePage } from './trackerCapture';
 import { weekKey } from './week';
 
 const folder = () => {
@@ -16,9 +17,21 @@ export function trackerPhotoUri(id: string): string {
   return folder() + id + '.jpg';
 }
 
-export async function writeTrackerPhoto(id: string, jpeg: string) {
-  await FileSystem.makeDirectoryAsync(folder(), { intermediates: true });
-  await FileSystem.writeAsStringAsync(trackerPhotoUri(id), jpeg, { encoding: FileSystem.EncodingType.Base64 });
+interface CaptureModule {
+  captureAsync(json: string): Promise<void>;
+  resumeAsync(id: string): Promise<void>;
+  getPendingAsync(): Promise<string | null>;
+  clearAsync(id: string): Promise<void>;
+}
+
+const scanner = () => requireNativeModule<CaptureModule>('TrackerDocumentScanner');
+export const startNativeCapture = (request: PageRequest) => scanner().captureAsync(JSON.stringify(request));
+export const reopenNativeCapture = (id: string) => scanner().resumeAsync(id);
+export const clearNativeCapture = (id: string) => scanner().clearAsync(id);
+
+export async function pendingNativeCapture(): Promise<NativePage | null> {
+  const json = await scanner().getPendingAsync();
+  return json ? JSON.parse(json) : null;
 }
 
 export async function readTrackerPhoto(id: string) {

@@ -125,6 +125,7 @@ function pageCapture() {
     else if (config.cancel) status = 'cancelled';
     else if (source === 'scan' && config.scannerFails) status = 'scan-unavailable';
     else if (config.badScan) status = 'error';
+    else if (config.nativeWriteFails) status = 'save-failed';
     pending = { request, status };
     if (status === 'approved') files.set(request.photoId, source === 'scan' ? 'corrected JPEG' : 'JPEG ' + id);
   }
@@ -133,7 +134,13 @@ function pageCapture() {
     Crypto: { randomUUID: () => '4d1f9900-abba-4444-8000-' + String(++id).padStart(12, '0') },
     pendingNativeCapture: async () => pending,
     startNativeCapture: async request => deliver(request),
-    reopenNativeCapture: async id => { assert.equal(id, pending.request.photoId); deliver(pending.request); },
+    reopenNativeCapture: async id => {
+      assert.equal(id, pending.request.photoId);
+      if (pending.status === 'save-failed' && !config.nativeWriteFails) {
+        pending.status = 'approved';
+        files.set(id, 'reviewed original');
+      } else deliver(pending.request);
+    },
     clearNativeCapture: async id => {
       assert.equal(id, pending.request.photoId);
       if (config.clearFails) throw Error('interrupted after attachment');
@@ -320,4 +327,16 @@ test('discarding a pending retake keeps the original workout photo', async () =>
   await r.discardTrackerCapture(pending.id);
   assert.deepEqual(r.state().entries, [prior]); assert.equal(r.files.size, 1);
   assert.ok(r.files.has(prior.photo.id)); assert.equal(r.pending(), null);
+});
+
+test('a temporary storage failure after review retries the same approved crop without reopening the camera', async () => {
+  const r = pageCapture();
+  r.config.nativeWriteFails = true;
+  const failed = await r.runTrackerCapture('camera', workout, undefined, 'complete');
+  assert.equal(failed.status, 'pending-save'); assert.deepEqual(r.state().entries, []);
+  r.config.nativeWriteFails = false;
+  const recovered = await r.recoverTrackerCapture(() => {});
+  assert.equal(recovered.result.status, 'saved'); assert.deepEqual(r.calls, ['camera']);
+  assert.equal(recovered.result.entry.photo.id, failed.id);
+  assert.equal(r.album.get(failed.id), 'reviewed original');
 });

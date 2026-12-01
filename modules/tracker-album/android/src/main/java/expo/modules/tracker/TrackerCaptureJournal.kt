@@ -11,6 +11,7 @@ class TrackerCameraProvider : FileProvider()
 
 /** One capture owns one workout, one private JPEG and one album filename across restarts. */
 internal class TrackerCaptureJournal(private val context: Context) {
+  private companion object { val publishLock = Any() }
   private val prefs = context.getSharedPreferences("tracker.capture", Context.MODE_PRIVATE)
   val id: String? get() = prefs.getString("id", null)
   val status: String get() = prefs.getString("status", "waiting")!!
@@ -47,16 +48,16 @@ internal class TrackerCaptureJournal(private val context: Context) {
       .put("message", prefs.getString("message", null)).toString()
   }
 
-  fun publish(photoId: String, uri: Uri) {
+  fun publish(photoId: String, uri: Uri) = synchronized(publishLock) {
     val target = photo(photoId)
-    if (target.isFile) return
+    if (target.isFile) return@synchronized
     target.parentFile!!.mkdirs()
     val tmp = File(target.parentFile, "$photoId.part")
     checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
       tmp.outputStream().use { out ->
-        check(input.read() == 255 && input.read() == 216 && input.read() == 255) { "The reviewed image is not a JPEG." }
+        require(input.read() == 255 && input.read() == 216 && input.read() == 255) { "The reviewed image is not a JPEG." }
         out.write(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte()))
-        check(input.copyTo(out) > 0) { "The reviewed page is empty." }
+        require(input.copyTo(out) > 0) { "The reviewed page is empty." }
         out.fd.sync()
       }
     }

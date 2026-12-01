@@ -113,6 +113,7 @@ def photograph_with_scanner():
         viewfinder_at = None
         fired = False
         previous_screen = None
+        provider_seen = False
         while time.monotonic() < deadline:
             root = tree()
             screen = [(n.get('text') or n.get('content-desc')) for n in root.iter('node')
@@ -120,11 +121,13 @@ def photograph_with_scanner():
             if screen[:5] != previous_screen:
                 print('Scanner UI:', screen[:5], flush=True)
                 previous_screen = screen[:5]
-            if viewfinder_at is not None and match(root, '^WORKOUT COMPLETE$'):
+            if match(root, 'Downloading updates to Google Play services|Something went wrong|Position document in frame') or match(root, r':id/camera_view_finder_fragment$', True):
+                provider_seen = True
+            if provider_seen and match(root, '^WORKOUT COMPLETE$'):
                 shot('provider-return-' + str(attempt + 1))
                 assert not fired, 'Scanner dismissed after the shutter without offering a review'
                 print('Play services closed its viewfinder before capture. Reopening from the intact completion screen.', flush=True)
-                time.sleep(3)
+                time.sleep(8)
                 break
             if match(root, '^Document scanner unavailable$'):
                 shot('provider-unavailable')

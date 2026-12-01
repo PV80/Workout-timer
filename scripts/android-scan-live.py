@@ -103,7 +103,7 @@ def make_camera_fixture(path):
     with Image.open(source) as page:
         desk = Image.new('RGB', (2048, 2048), (41, 59, 66))
         desk.paste(page, ((desk.width - page.width)//2, (desk.height - page.height)//2))
-        desk.save(path)
+        desk.resize((1280,1280), Image.Resampling.LANCZOS).save(path)
 
 
 def photograph_with_scanner():
@@ -111,8 +111,21 @@ def photograph_with_scanner():
         tap('^Scan tracker page$')
         deadline = time.monotonic() + 90
         viewfinder_at = None
+        fired = False
+        previous_screen = None
         while time.monotonic() < deadline:
             root = tree()
+            screen = [(n.get('text') or n.get('content-desc')) for n in root.iter('node')
+                      if (n.get('text') or n.get('content-desc')) and 'systemui' not in n.get('package', '')]
+            if screen[:5] != previous_screen:
+                print('Scanner UI:', screen[:5], flush=True)
+                previous_screen = screen[:5]
+            if viewfinder_at is not None and match(root, '^WORKOUT COMPLETE$'):
+                shot('provider-return-' + str(attempt + 1))
+                assert not fired, 'Scanner dismissed after the shutter without offering a review'
+                print('Play services closed its viewfinder before capture. Reopening from the intact completion screen.', flush=True)
+                time.sleep(3)
+                break
             if match(root, '^Document scanner unavailable$'):
                 shot('provider-unavailable')
                 tap('^Cancel$')
@@ -125,9 +138,10 @@ def photograph_with_scanner():
                 if viewfinder_at is None:
                     shot('live-camera-viewfinder')
                     viewfinder_at = time.monotonic()
-                if time.monotonic() - viewfinder_at > 18:
+                if not fired and time.monotonic() - viewfinder_at > 7:
                     shot('camera-before-shutter')
                     click(shutter)
+                    fired = True
                     tap_review = d(resourceIdMatches=r'.*:id/scan_done_button')
                     if tap_review.wait(timeout=12):
                         return
@@ -262,10 +276,15 @@ if __name__=='__main__':
     args=parser.parse_args()
     d=u2.connect()
     d.jsonrpc.setConfigurator({'waitForIdleTimeout': 0, 'waitForSelectorTimeout': 0})
+    with (OUT/'android-camera-events.log').open('wb') as log:
+        recorder = subprocess.Popen(['adb','logcat','-v','threadtime','ActivityTaskManager:I','ActivityManager:I',
+                                     'AndroidRuntime:E','CameraService:I','CameraX:I','ReactNativeJS:I','*:S'],stdout=log)
     try:
         run(args.apk)
     finally:
+        recorder.terminate()
         try:
+            (OUT/'crashes.log').write_bytes(adb('logcat','-b','crash','-d'))
             shot('last-screen')
             (OUT/'logcat.txt').write_bytes(adb('logcat','-d','-t','2000'))
         except Exception as e:

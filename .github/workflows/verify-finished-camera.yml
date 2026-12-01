@@ -1,0 +1,57 @@
+name: Verify finished workout camera recovery
+on:
+  push:
+    branches: ['verify/finished-capture-1-3-1']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check that the APK and this test have identical application sources
+        run: git diff --exit-code c52392641eb7b114e0eb6cbf545b3a34c2dad6c3 HEAD -- . ':(exclude)scripts/android-smoke.py' ':(exclude).github/workflows/verify-finished-camera.yml'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: workout-timer-update-existing-debug
+          path: apk/update
+          run-id: 46565425323
+          github-token: ${{ github.token }}
+      - name: Check the release download and fetch the previous stable version
+        run: echo '55adbfe7d243fa7c2848ed536852bcd5d2e80c89d1e8a1350fdcee6332e42f2d  apk/update/app-release.apk' | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        with:
+          name: WorkoutTimer-1.2.0-verified-update
+          path: apk/baseline
+          run-id: 45933768513
+          github-token: ${{ github.token }}
+      - name: Prepare emulator checks
+        run: |
+          python3 -m pip install Pillow uiautomator2==3.7.0
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test installation, upgrade, recovery, and offline pictures
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: bash scripts/run-android-smoke.sh
+      - name: Upload native screenshots and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-evidence
+          path: native-evidence
+          if-no-files-found: warn

@@ -102,7 +102,9 @@ def make_camera_fixture(path):
     make_fixture(source)
     with Image.open(source) as page:
         desk = Image.new('RGB', (2048, 2048), (41, 59, 66))
-        desk.paste(page, ((desk.width - page.width)//2, (desk.height - page.height)//2))
+        # The portrait sensor reads the left part of the landscape host image.
+        # The viewfinder calibration places the sheet's centre at x=25% of the source.
+        desk.paste(page, (0, (desk.height - page.height)//2))
         desk.resize((1280,1280), Image.Resampling.LANCZOS).save(path)
 
 
@@ -112,6 +114,7 @@ def photograph_with_scanner():
         deadline = time.monotonic() + 90
         viewfinder_at = None
         fired = False
+        preview_logged = False
         previous_screen = None
         provider_seen = False
         while time.monotonic() < deadline:
@@ -141,7 +144,11 @@ def photograph_with_scanner():
                 if viewfinder_at is None:
                     shot('live-camera-viewfinder')
                     viewfinder_at = time.monotonic()
-                if not fired and time.monotonic() - viewfinder_at > 7:
+                elapsed = time.monotonic() - viewfinder_at
+                if not preview_logged and elapsed > 3:
+                    shot('framed-live-page')
+                    preview_logged = True
+                if not fired and elapsed > 18 and d(resourceIdMatches=r'.*:id/capture_button').info.get('enabled', False):
                     shot('camera-before-shutter')
                     click(shutter)
                     fired = True

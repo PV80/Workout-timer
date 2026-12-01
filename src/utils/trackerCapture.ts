@@ -4,11 +4,12 @@ import { useTrackerStore } from '../store/trackerStore';
 import { parseBodyweightImage, parseTrackerImage } from './claudeClient';
 import { localDate, weekKey } from './week';
 import { TrackerEntry, TrackerPhoto, WorkoutSession } from '../types';
-import { copyScannedTrackerPhoto, copyToTrackerAlbum, discardPrivatePhoto, readTrackerPhoto, scanTrackerPage, writeTrackerPhoto } from './trackerPhotos';
+import { clearNativeCapture, copyToTrackerAlbum, discardPrivatePhoto, pendingNativeCapture, readTrackerPhoto, reopenNativeCapture, startNativeCapture } from './trackerPhotos';
 
 export type CaptureResult =
   | { status: 'saved'; entry: TrackerEntry; notices: string[] }
   | { status: 'scan-unavailable' }
+  | { status: 'pending-save'; id: string; message: string }
   | { status: 'cancelled' }
   | { status: 'no-permission' }
   | { status: 'error'; message: string };
@@ -53,14 +54,24 @@ async function grabImage(
 
 type Session = Pick<WorkoutSession, 'id' | 'date' | 'day'>;
 
-async function acquirePage(source: TrackerCaptureSource) {
-  if (source !== 'scan') return grabImage(source, 0.85);
-  try {
-    const uri = await scanTrackerPage();
-    return uri ? { ok: true, uri } as const : { ok: false, status: 'cancelled' } as const;
-  } catch {
-    return { ok: false, status: 'scan-unavailable' } as const;
-  }
+export type CaptureOrigin = 'complete' | 'history' | 'tracker';
+export interface PageRequest {
+  photoId: string;
+  entryId: string;
+  replacing: boolean;
+  oldPhotoId?: string;
+  capturedAt: string;
+  workoutDate: string;
+  weekKey: string;
+  source: TrackerCaptureSource;
+  origin: CaptureOrigin;
+  session?: Session;
+  column?: number;
+}
+export interface NativePage {
+  request: PageRequest;
+  status: 'waiting' | 'approved' | 'cancelled' | 'no-permission' | 'scan-unavailable' | 'error';
+  message?: string;
 }
 
 export function sessionFields(session: Session) {
@@ -109,61 +120,108 @@ export async function readPageEntries(entry: TrackerEntry, column = entry.photo?
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Please try again.';
 
-/** Save the photo and its session link before either the gallery write or network read. */
-export async function runTrackerCapture(
-  source: TrackerCaptureSource = 'camera', session?: Session, column?: number,
-): Promise<CaptureResult> {
-  try {
-    const image = await acquirePage(source);
-    if (!image.ok) return { status: image.status };
+// The native journal and its reviewed JPEG survive both Activity and process recreation.
+let processing = false;
 
-    const store = useTrackerStore.getState();
-    const previous = session ? store.entries.find(e => e.sessionId === session.id) : undefined;
-    const now = new Date();
-    const workoutDate = localDate(session ? new Date(session.date) : now);
+async function finishCapture(page: NativePage): Promise<CaptureResult> {
+  const { request, status } = page;
+  const { photoId, session, column } = request;
+  if (status === 'waiting') throw new Error('The tracker page is still open.');
+  if (status !== 'approved') {
+    await clearNativeCapture(photoId);
+    return status === 'error'
+      ? { status, message: page.message || 'Please take or choose the photo again.' } : { status };
+  }
+
+  const store = useTrackerStore.getState();
+  let entry = store.entries.find(e => e.id === request.entryId);
+  if (entry?.photo?.id !== photoId) {
     const photo: TrackerPhoto = {
-      id: Crypto.randomUUID(), date: workoutDate, inAlbum: false,
-      needsReading: !previous?.exercises.length, column,
+      id: photoId, date: request.workoutDate, inAlbum: false, needsReading: !entry?.exercises.length, column,
     };
-    const entry: TrackerEntry = previous ? { ...previous, photo } : {
-      id: Crypto.randomUUID(), capturedAt: now.toISOString(), exercises: [], day: session?.day,
-      title: session ? session.day[0].toUpperCase() + session.day.slice(1) + ' · ' + workoutDate : 'Workout page',
-      ...(session ? sessionFields(session) : { workoutDate, weekKey: weekKey(now) }), photo,
+    if (request.replacing) {
+      await store.updateEntry(request.entryId, current => {
+        if (current.photo?.id !== request.oldPhotoId || current.sessionId !== session?.id) {
+          throw new Error('Another page was attached to this workout while the camera was open.');
+        }
+        return { photo: { ...photo, needsReading: !current.exercises.length } };
+      });
+    } else {
+      if (entry) throw new Error('Another photo is already saved on this page.');
+      await store.addEntry({
+        id: request.entryId, capturedAt: request.capturedAt, exercises: [], day: session?.day,
+        title: session ? session.day[0].toUpperCase() + session.day.slice(1) + ' · ' + request.workoutDate : 'Workout page',
+        sessionId: session?.id, workoutDate: request.workoutDate, weekKey: request.weekKey, photo,
+      });
+    }
+  }
+  entry = useTrackerStore.getState().entries.find(e => e.id === request.entryId);
+  if (entry?.photo?.id !== photoId) throw new Error('The tracker page changed while saving.');
+  if (request.oldPhotoId) await discardPrivatePhoto(request.oldPhotoId).catch(() => {});
+  const notices: string[] = [];
+  if (!entry.photo.inAlbum) {
+    try { await savePhoneCopy(entry); }
+    catch (error) { notices.push('Gallery copy pending. ' + message(error)); }
+  }
+  if (entry.photo.needsReading) {
+    try { await readPageEntries(entry, column); }
+    catch (error) { notices.push(message(error)); }
+  }
+  await clearNativeCapture(photoId);
+  return { status: 'saved', entry: useTrackerStore.getState().entries.find(e => e.id === request.entryId) ?? entry, notices };
+}
+
+async function readResult(id: string): Promise<CaptureResult> {
+  try {
+    const page = await pendingNativeCapture();
+    if (!page || page.request.photoId !== id) throw new Error('The capture request could not be found.');
+    return await finishCapture(page);
+  } catch (error) {
+    return { status: 'pending-save', id, message: message(error) };
+  }
+}
+
+export async function runTrackerCapture(
+  source: TrackerCaptureSource = 'scan', session?: Session, column?: number,
+  origin: CaptureOrigin = session ? 'history' : 'tracker',
+): Promise<CaptureResult> {
+  if (processing) return { status: 'cancelled' };
+  processing = true;
+  try {
+    const pending = await pendingNativeCapture();
+    if (pending) return { status: 'pending-save', id: pending.request.photoId, message: 'Finish saving your previous capture first.' };
+    const previous = session && useTrackerStore.getState().entries.find(e => e.sessionId === session.id);
+    const now = new Date();
+    const date = session ? new Date(session.date) : now;
+    const request: PageRequest = {
+      photoId: Crypto.randomUUID(), entryId: previous?.id ?? Crypto.randomUUID(), replacing: !!previous,
+      oldPhotoId: previous?.photo?.id, capturedAt: now.toISOString(), workoutDate: localDate(date), weekKey: weekKey(date),
+      origin, source, column, session: session && { id: session.id, day: session.day, date: session.date },
     };
-    try {
-      if ('uri' in image) await copyScannedTrackerPhoto(photo.id, image.uri);
-      else await writeTrackerPhoto(photo.id, image.base64);
-      if (previous) {
-        // A retake changes the image while preserving any corrections already on the page.
-        await store.updateEntry(previous.id, current => {
-          if (current.photo?.id !== previous.photo?.id) throw new Error('Another photo was attached to this workout. Please reopen it.');
-          return { photo };
-        });
-      } else {
-        await store.addEntry(entry);
-      }
-    } catch (error) {
-      await discardPrivatePhoto(photo.id).catch(() => {});
-      throw error;
-    }
-    if (previous?.photo) await discardPrivatePhoto(previous.photo.id).catch(() => {});
-    const notices: string[] = [];
-    try {
-      await savePhoneCopy(entry);
-    } catch (error) {
-      notices.push('Gallery copy pending. ' + message(error));
-    }
-    if (photo.needsReading) {
-      try {
-        await readPageEntries(entry, column, 'base64' in image ? image.base64 : undefined);
-      } catch (error) {
-        notices.push(message(error));
-      }
-    }
-    return { status: 'saved', entry: useTrackerStore.getState().entries.find(e => e.id === entry.id) ?? entry, notices };
+    await startNativeCapture(request);
+    return await readResult(request.photoId);
   } catch (error) {
     return { status: 'error', message: message(error) };
-  }
+  } finally { processing = false; }
+}
+
+export async function recoverTrackerCapture(onResume: (request: PageRequest) => void) {
+  if (processing) return null;
+  const page = await pendingNativeCapture();
+  if (!page || processing) return null;
+  processing = true;
+  try {
+    onResume(page.request);
+    if (page.status === 'waiting') await reopenNativeCapture(page.request.photoId);
+    return { request: page.request, result: await readResult(page.request.photoId) };
+  } finally { processing = false; }
+}
+
+export async function discardTrackerCapture(id: string) {
+  const pending = await pendingNativeCapture();
+  if (!pending || pending.request.photoId !== id || processing) return;
+  if (!useTrackerStore.getState().entries.some(e => e.photo?.id === id)) await discardPrivatePhoto(id);
+  await clearNativeCapture(id);
 }
 
 /**

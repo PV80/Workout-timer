@@ -186,7 +186,8 @@ export default function TrackerScreen() {
 
   // Friday flow: arriving with ?review=week means "check every day's entries
   // (Edit fixes misreads), then export" — the export is the explicit last step.
-  const { review } = useLocalSearchParams<{ review?: string }>();
+  const { review, entryId } = useLocalSearchParams<{ review?: string; entryId?: string }>();
+  useEffect(() => { if (entryId) setExpandedId(entryId); }, [entryId]);
   const [reviewMode, setReviewMode] = useState(false);
   useEffect(() => {
     if (review === 'week') setReviewMode(true);

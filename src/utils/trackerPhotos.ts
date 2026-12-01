@@ -2,6 +2,7 @@ import { requireNativeModule } from 'expo';
 import * as FileSystem from 'expo-file-system';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { TrackerPhoto } from '../types';
+import type { PageRequest, NativePage } from './trackerCapture';
 import { weekKey } from './week';
 
 const folder = () => {
@@ -16,24 +17,21 @@ export function trackerPhotoUri(id: string): string {
   return folder() + id + '.jpg';
 }
 
-export async function writeTrackerPhoto(id: string, jpeg: string) {
-  await FileSystem.makeDirectoryAsync(folder(), { intermediates: true });
-  await FileSystem.writeAsStringAsync(trackerPhotoUri(id), jpeg, { encoding: FileSystem.EncodingType.Base64 });
+interface CaptureModule {
+  captureAsync(json: string): Promise<void>;
+  resumeAsync(id: string): Promise<void>;
+  getPendingAsync(): Promise<string | null>;
+  clearAsync(id: string): Promise<void>;
 }
 
-export function scanTrackerPage(): Promise<string | null> {
-  return requireNativeModule<{ scanAsync(): Promise<string | null> }>('TrackerDocumentScanner').scanAsync();
-}
+const scanner = () => requireNativeModule<CaptureModule>('TrackerDocumentScanner');
+export const startNativeCapture = (request: PageRequest) => scanner().captureAsync(JSON.stringify(request));
+export const reopenNativeCapture = (id: string) => scanner().resumeAsync(id);
+export const clearNativeCapture = (id: string) => scanner().clearAsync(id);
 
-/** Keep the exact reviewed JPEG. The scanner's temporary URI is never saved in the tracker store. */
-export async function copyScannedTrackerPhoto(id: string, source: string) {
-  const uri = trackerPhotoUri(id);
-  await FileSystem.makeDirectoryAsync(folder(), { intermediates: true });
-  await FileSystem.copyAsync({ from: source, to: uri });
-  const signature = await FileSystem.readAsStringAsync(uri, {
-    encoding: FileSystem.EncodingType.Base64, position: 0, length: 3,
-  });
-  if (signature !== '/9j/') throw new Error('The scanner did not produce a readable JPEG. Try scanning the page again.');
+export async function pendingNativeCapture(): Promise<NativePage | null> {
+  const json = await scanner().getPendingAsync();
+  return json ? JSON.parse(json) : null;
 }
 
 export async function readTrackerPhoto(id: string) {

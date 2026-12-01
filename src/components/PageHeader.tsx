@@ -7,7 +7,7 @@ import { theme } from '../theme';
 
 export function PageHeader({ title, subtitle }: { title: string; subtitle: string }) {
   return <View style={styles.header}>
-    <MotionPressable onPress={() => router.back()} style={styles.back}
+    <MotionPressable onPress={() => router.canGoBack() ? router.back() : router.replace('/')} style={styles.back}
       accessibilityRole="button" accessibilityLabel="Back">
       <ChevronLeftIcon size={22} color={theme.text} />
     </MotionPressable>

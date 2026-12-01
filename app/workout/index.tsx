@@ -351,8 +351,8 @@ export default function WorkoutScreen() {
             try {
               await retryWorkoutSave();
               if (useWorkoutStore.getState().finishPending) {
-                await saveFinishedWorkout();
-                router.replace('/complete');
+                const sessionId = await saveFinishedWorkout();
+                if (sessionId) router.replace({ pathname: '/complete', params: { sessionId } });
               }
             } catch { handleSaveFailure(); }
           }}

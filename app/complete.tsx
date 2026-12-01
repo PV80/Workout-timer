@@ -3,7 +3,7 @@ import { TrackerSourcePicker } from '../src/components/TrackerSourcePicker';
 import { ActionGlyph } from '../src/components/ActionGlyph';
 import { ArtworkHero } from '../src/components/ArtworkHero';
 import { theme } from '../src/theme';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import {
   ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput,
@@ -17,13 +17,14 @@ import { useTrackerStore, currentWeekKey } from '../src/store/trackerStore';
 import { exportCurrentWeek } from '../src/utils/exportWeek';
 import { formatHoursMinutes } from '../src/utils/time';
 import { runBodyweightCapture, runTrackerCapture } from '../src/utils/trackerCapture';
-import { handleBodyweightResult, handleCaptureResult, promptCaptureSource } from '../src/utils/capturePrompts';
+import { handleBodyweightResult, handleCaptureResult, openSavedTrackerPage, promptCaptureSource } from '../src/utils/capturePrompts';
 
 export default function CompleteScreen() {
   const { height } = useWindowDimensions();
   const isCompact = height < 520;
   const sessions = useHistoryStore((s) => s.sessions);
-  const latest = sessions[0] ?? null;
+  const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
+  const latest = sessionId ? sessions.find(s => s.id === sessionId) : sessions[0];
   const addBodyweight = useTrackerStore((s) => s.addBodyweight);
   const lastExportWeekKey = useTrackerStore((s) => s.lastExportWeekKey);
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -60,14 +61,15 @@ export default function CompleteScreen() {
   }
 
   async function capturePage(source: TrackerCaptureSource) {
+    if (!latest) return;
     setCapturing(true);
     try {
-      const result = await runTrackerCapture(source, latest ?? undefined);
+      const result = await runTrackerCapture(source, latest, undefined, 'complete');
       const saved = handleCaptureResult(result, capturePage);
-      if (saved) {
+      if (saved && result.status === 'saved') {
         // Friday: land in review mode — check/amend the week's entries,
         // then the export runs from there (with the weigh-in prompt).
-        router.replace(isFriday ? '/tracker?review=week' : '/tracker');
+        openSavedTrackerPage(result.entry, isFriday);
       }
     } finally {
       setCapturing(false);
@@ -126,7 +128,7 @@ export default function CompleteScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: isCompact ? 130 : 140 }}
+        contentContainerStyle={{ paddingBottom: isCompact ? 182 : 196 }}
         keyboardShouldPersistTaps="handled"
       >
         <EntranceView style={[styles.hero, isCompact && styles.heroCompact]}>
@@ -248,23 +250,27 @@ export default function CompleteScreen() {
       <View style={styles.ctaContainer}>
         <MotionPressable
           style={[styles.doneBtn, capturing && styles.btnBusy]}
-          onPress={() => setSourcesOpen(true)}
+          onPress={() => capturePage('scan')}
           disabled={capturing}
           activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityLabel="Log tracker page"
+          accessibilityLabel="Scan tracker page"
         >
           {capturing ? (
             <View style={styles.busyRow}>
               <ActivityIndicator color="#000" />
-              <Text style={styles.doneBtnText}>Reading page…</Text>
+              <Text style={styles.doneBtnText}>Saving tracker page…</Text>
             </View>
           ) : (
             <View style={styles.busyRow}>
               <ActionGlyph kind="capture" size={26} onAccent />
-              <Text style={styles.doneBtnText}>Log tracker page</Text>
+              <Text style={styles.doneBtnText}>Scan tracker page</Text>
             </View>
           )}
+        </MotionPressable>
+        <MotionPressable style={styles.secondaryBtn} onPress={() => setSourcesOpen(true)} disabled={capturing}
+          accessibilityRole="button" accessibilityLabel="Other photo options">
+          <Text style={styles.secondaryText}>Other photo options</Text>
         </MotionPressable>
         <MotionPressable
           style={styles.secondaryBtn}

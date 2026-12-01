@@ -2,7 +2,8 @@ import { ArtworkHero } from '../src/components/ArtworkHero';
 import { PageHeader } from '../src/components/PageHeader';
 import { theme } from '../src/theme';
 import { SessionTracker } from '../src/components/SessionTracker';
-import React, { useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useState } from 'react';
 import { LayoutAnimation, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, UIManager, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -43,7 +44,9 @@ function computeExerciseStats(session: WorkoutSession) {
 
 export default function HistoryScreen() {
   const sessions = useHistoryStore((s) => s.sessions);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
+  const [expandedId, setExpandedId] = useState<string | null>(sessionId ?? null);
+  useEffect(() => { if (sessionId) setExpandedId(sessionId); }, [sessionId]);
 
   function toggleExpand(id: string) {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);

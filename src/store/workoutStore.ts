@@ -19,7 +19,7 @@ import {
 interface WorkoutState {
   hydrated: boolean;
   recovered: boolean;
-  recoveredCompletion: boolean;
+  recoveredCompletion: string | null;
   saveError: boolean;
   activeWorkout: WorkoutDay | null;
   sessionId: string | null;
@@ -189,7 +189,7 @@ export const useWorkoutStore = create<WorkoutState>((set, get) => {
     ...initialState,
     hydrated: false,
     recovered: false,
-    recoveredCompletion: false,
+    recoveredCompletion: null,
     saveError: false,
 
     restoreNotifications() { armForCurrentPhase(); },
@@ -205,7 +205,7 @@ export const useWorkoutStore = create<WorkoutState>((set, get) => {
       set({
         ...initialState,
         recovered: false,
-        recoveredCompletion: false,
+        recoveredCompletion: null,
         activeWorkout: workout,
         sessionId,
         sessionStartedAt: Date.now(),

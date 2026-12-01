@@ -22,12 +22,13 @@ export function TrackerSourcePicker({ visible, onClose, onChoose }: Props) {
       <View style={styles.sheet} accessibilityViewIsModal>
         <ScrollView bounces={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text accessibilityRole="header" style={styles.title}>Log tracker page</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Scan page" onPress={() => choose('scan')} style={styles.scan}>
-            <Text style={styles.scanLabel}>Scan page</Text>
-            <Text style={styles.scanDetail}>Find the edges and straighten the paper.</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Take photo and scan" onPress={() => choose('scan')} style={styles.scan}>
+            <Text style={styles.scanLabel}>Take photo and scan</Text>
+            <Text style={styles.scanDetail}>Detect the page edges, straighten and review.</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => choose('camera')} style={styles.option}>
-            <Text style={styles.label}>Take photo</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Use regular camera" onPress={() => choose('camera')} style={styles.option}>
+            <Text style={styles.label}>Use regular camera</Text>
+            <Text style={styles.scanDetail}>Crop the photo by hand.</Text>
           </Pressable>
           <Pressable accessibilityRole="button" onPress={() => choose('library')} style={styles.option}>
             <Text style={styles.label}>Choose from library</Text>

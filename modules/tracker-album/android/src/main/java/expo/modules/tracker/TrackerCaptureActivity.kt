@@ -19,7 +19,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
+import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.core.content.FileProvider
 import androidx.core.os.bundleOf
 import androidx.lifecycle.lifecycleScope
@@ -74,7 +78,7 @@ class TrackerCaptureActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    if (journal.id == null || journal.id != intent.getStringExtra("id") || journal.status != "waiting") {
+    if (journal.id == null || journal.id != intent.getStringExtra("id") || journal.status !in setOf("waiting", "save-failed")) {
       finish()
       return
     }
@@ -166,8 +170,10 @@ class TrackerCaptureActivity : ComponentActivity() {
         end("approved")
       } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
+      } catch (e: IllegalArgumentException) {
+        end("error", e.message)
       } catch (e: Exception) {
-        end("error", e.message ?: "The reviewed image could not be saved.")
+        end("save-failed", e.message ?: "The reviewed page is waiting to be saved.")
       }
     }
   }

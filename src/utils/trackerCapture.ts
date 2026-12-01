@@ -70,7 +70,7 @@ export interface PageRequest {
 }
 export interface NativePage {
   request: PageRequest;
-  status: 'waiting' | 'approved' | 'cancelled' | 'no-permission' | 'scan-unavailable' | 'error';
+  status: 'waiting' | 'save-failed' | 'approved' | 'cancelled' | 'no-permission' | 'scan-unavailable' | 'error';
   message?: string;
 }
 
@@ -127,6 +127,7 @@ async function finishCapture(page: NativePage): Promise<CaptureResult> {
   const { request, status } = page;
   const { photoId, session, column } = request;
   if (status === 'waiting') throw new Error('The tracker page is still open.');
+  if (status === 'save-failed') return { status: 'pending-save', id: photoId, message: page.message || 'The reviewed page is waiting to be saved.' };
   if (status !== 'approved') {
     await clearNativeCapture(photoId);
     return status === 'error'
@@ -212,7 +213,7 @@ export async function recoverTrackerCapture(onResume: (request: PageRequest) => 
   processing = true;
   try {
     onResume(page.request);
-    if (page.status === 'waiting') await reopenNativeCapture(page.request.photoId);
+    if (page.status === 'waiting' || page.status === 'save-failed') await reopenNativeCapture(page.request.photoId);
     return { request: page.request, result: await readResult(page.request.photoId) };
   } finally { processing = false; }
 }

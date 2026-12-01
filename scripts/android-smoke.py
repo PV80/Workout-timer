@@ -74,8 +74,13 @@ def tap(label, scroll=False):
             adb('shell','input','tap',(x1+x2)//2,(y1+y2)//2)
             time.sleep(1)
             continue
-        if scroll:
-            adb('shell', 'input', 'swipe', 500, 1450, 500, 600, 400)
+        scroll_areas = [bounds(n) for n in root.iter('node')
+                        if scroll and n.get('package') == PACKAGE and n.get('scrollable') == 'true']
+        if scroll_areas:
+            left, top, right, bottom = max(scroll_areas, key=lambda b: (b[2]-b[0])*(b[3]-b[1]))
+            x = (left + right) // 2
+            inset = (bottom - top) // 5
+            adb('shell', 'input', 'swipe', x, bottom - inset, x, top + inset, 400)
         else:
             time.sleep(1)
     visible=[n.get('text') or n.get('content-desc') for n in root.iter('node') if n.get('text') or n.get('content-desc')]
